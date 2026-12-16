@@ -6,6 +6,8 @@ Solarium Gallery is a media gallery and video player built with Flutter and nati
 
 ## - Key Features:
 
+• Universal Remember Position: Automatically saves and restores playback positions across videos so you can pick up where you left off.
+
 ​• Video Playback Controls: Adjust playback speed (0.25x to 2.0x), toggle looping, lock controls during viewing, and lock screen orientation.
 
 ​• Gesture & Scrubbing Experience: Tap to toggle controls, drag horizontally to seek with live frame previews, and drag vertically for brightness and volume HUD feedback.
