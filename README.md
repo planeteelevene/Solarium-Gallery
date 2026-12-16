@@ -1,4 +1,4 @@
-# solarium_gallery_flutter
+# Solarium Gallery
 
 A new Flutter project.
 
