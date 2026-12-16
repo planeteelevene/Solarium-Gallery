@@ -717,7 +717,7 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   Widget build(BuildContext context) {
     if (_bytes != null) {
       return Image(
-        image: ResizeImage(MemoryImage(_bytes!), width: 260, height: 260),
+        image: MemoryImage(_bytes!),
         fit: widget.fit,
         width: double.infinity,
         height: double.infinity,
@@ -772,16 +772,14 @@ class _DeviceFullImageState extends State<DeviceFullImage> {
       setState(() => _fallbackBytes = cachedThumb);
     }
 
-    if (widget.asset.type == AssetType.video) {
-      final hiRes = await widget.asset.thumbnailDataWithSize(
-        ThumbnailSize.square(widget.cacheWidth),
-        quality: 90,
-      );
-      if (mounted && hiRes != null) {
-        setState(() => _fallbackBytes = hiRes);
-      }
-      return;
+    final hiRes = await widget.asset.thumbnailDataWithSize(
+      ThumbnailSize.square(widget.cacheWidth),
+      quality: 90,
+    );
+    if (mounted && hiRes != null) {
+      setState(() => _fallbackBytes = hiRes);
     }
+    if (widget.asset.type == AssetType.video) return;
 
     final f = await widget.asset.file;
     if (mounted && f != null) {
