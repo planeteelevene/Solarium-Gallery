@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
+import '../widgets/active_video_mini_bar.dart';
 import '../widgets/floating_nav_bar.dart';
 import '../widgets/media_carousel_strip.dart';
 import '../widgets/micro_interactions.dart';
@@ -13,22 +16,19 @@ import '../widgets/more_options_sheet.dart';
 import '../widgets/photo_cover_picker.dart';
 import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
+import '../widgets/features_dialog.dart';
 import '../widgets/solarium_logo.dart';
 import 'album_detail_screen.dart';
 import 'media_viewer_screen.dart';
 import 'settings_screen.dart';
-import 'solarium_wrapped_screen.dart';
+import '../widgets/highlights_hub.dart';
 import 'video_player_screen.dart';
 
 Route<T> _fadeAlbumRoute<T>(Widget page) => PageRouteBuilder<T>(
   opaque: true,
-  transitionDuration: const Duration(milliseconds: 120),
-  reverseTransitionDuration: const Duration(milliseconds: 100),
+  transitionDuration: Duration.zero,
+  reverseTransitionDuration: Duration.zero,
   pageBuilder: (_, _, _) => page,
-  transitionsBuilder: (_, animation, _, child) => FadeTransition(
-    opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
-    child: child,
-  ),
 );
 
 enum _AlbumDropZone { none, group, reorder }
@@ -42,40 +42,10 @@ class AlbumsScreen extends StatefulWidget {
   State<AlbumsScreen> createState() => _AlbumsScreenState();
 }
 
-class _WrappedBackdropPainter extends CustomPainter {
-  const _WrappedBackdropPainter(this.lineColor);
-
-  final Color lineColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = lineColor.withValues(alpha: .22)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    for (var index = -2; index < 9; index++) {
-      final offset = index * size.width * .18;
-      canvas.drawLine(
-        Offset(offset, 0),
-        Offset(offset + size.height, size.height),
-        paint,
-      );
-      canvas.drawCircle(
-        Offset(size.width * .78, size.height * .22),
-        size.width * (.08 + index.abs() * .012),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _WrappedBackdropPainter oldDelegate) =>
-      oldDelegate.lineColor != lineColor;
-}
-
 class _AlbumsScreenState extends State<AlbumsScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  Timer? _searchDebounce;
   final GlobalKey<ExpressiveRefreshIndicatorState> _refreshKey =
       GlobalKey<ExpressiveRefreshIndicatorState>();
   final ScrollController _albumsScrollController = ScrollController();
@@ -86,9 +56,25 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   bool _isDraggingAlbum = false;
   bool _albumSelectionMode = false;
   final Set<String> _selectedAlbumIds = <String>{};
+  final GlobalKey _albumsScrollViewKey = GlobalKey();
+  final GlobalKey _albumsGridKey = GlobalKey();
+  List<AlbumItem> _latestAlbums = const <AlbumItem>[];
+  bool _isAlbumDragSelecting = false;
+  bool _albumDragSelectValue = true;
+  int? _albumDragAnchorIndex;
+  int? _albumLastHoveredIndex;
+  Set<String> _albumPreDragSelected = <String>{};
+  final Set<String> _albumDragTouchedIds = <String>{};
+  Offset? _pendingAlbumDragPos;
+  int? _pendingAlbumDragIdx;
+  bool _suppressNextAlbumTap = false;
   double _albumPinchBase = 4;
   double _explorePinchBase = 4;
   int _lastAlbumPinchColumn = 4;
+  final Map<int, Offset> _albumPointers = <int, Offset>{};
+  double? _albumPinchStartDist;
+  Offset? _albumPinchLastFocalPoint;
+  bool _isAlbumPinching = false;
   bool _exploreOffsetRestored = false;
 
   // Trash multi-select + drag-to-select state
@@ -102,8 +88,60 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   int? _trashDragAnchorIndex;
   int? _trashLastHoveredIndex;
   Set<String> _trashPreDragSelected = <String>{};
+  final Set<String> _trashDragTouchedIds = <String>{};
   Timer? _trashAutoScrollTimer;
   Offset? _trashDragGlobalPos;
+  int _trashGridColumns = 5;
+  final Map<int, Offset> _trashPinchPointers = <int, Offset>{};
+  double? _trashPinchStartDistance;
+  Offset? _trashPinchLastFocalPoint;
+  int _trashPinchBaseColumns = 5;
+  bool _isTrashPinching = false;
+  List<MediaItem> _latestTrashItems = const <MediaItem>[];
+  Offset? _pendingTrashOmnidirPos;
+  int? _pendingTrashOmnidirIdx;
+  bool _suppressNextTrashTap = false;
+
+  // Favourites & Explore multi-select + omnidirectional drag-select state
+  final ScrollController _favScrollController = ScrollController();
+  final GlobalKey _favScrollViewKey = GlobalKey();
+  final GlobalKey _favGridKey = GlobalKey();
+  final Set<String> _favSelectedIds = <String>{};
+  bool _favSelectionMode = false;
+  bool _isFavDragSelecting = false;
+  bool _favDragSelectValue = true;
+  int? _favDragAnchorIndex;
+  int? _favLastHoveredIndex;
+  Set<String> _favPreDragSelected = <String>{};
+  final Set<String> _favDragTouchedIds = <String>{};
+  final Map<int, Offset> _favPointers = <int, Offset>{};
+  int _favGridColumns = 4;
+  double? _favPinchStartDist;
+  Offset? _favPinchLastFocalPoint;
+  int _favPinchBaseColumns = 4;
+  bool _isFavPinching = false;
+  List<MediaItem> _latestFavItems = const <MediaItem>[];
+  Offset? _pendingFavOmnidirPos;
+  int? _pendingFavOmnidirIdx;
+  bool _suppressNextFavTap = false;
+
+  final GlobalKey _exploreScrollViewKey = GlobalKey();
+  final GlobalKey _exploreGridKey = GlobalKey();
+  final Set<String> _exploreSelectedIds = <String>{};
+  bool _exploreSelectionMode = false;
+  bool _isExploreDragSelecting = false;
+  bool _exploreDragSelectValue = true;
+  int? _exploreDragAnchorIndex;
+  int? _exploreLastHoveredIndex;
+  Set<String> _explorePreDragSelected = <String>{};
+  final Set<String> _exploreDragTouchedIds = <String>{};
+  final Map<int, Offset> _explorePointers = <int, Offset>{};
+  double? _explorePinchStartDist;
+  Offset? _explorePinchLastFocalPoint;
+  bool _isExplorePinching = false;
+  Offset? _pendingExploreOmnidirPos;
+  int? _pendingExploreOmnidirIdx;
+  bool _suppressNextExploreTap = false;
 
   @override
   void initState() {
@@ -149,26 +187,47 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     widget.controller.activeViewerOpener = null;
     _trashAutoScrollTimer?.cancel();
     _trashScrollController.dispose();
+    _favScrollController.dispose();
     _albumsScrollController.removeListener(_saveAlbumsPosition);
     _albumsScrollController.dispose();
     _exploreScrollController.removeListener(_handleExploreScroll);
     _exploreScrollController.dispose();
+    _searchDebounce?.cancel();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onAlbumsSearchChanged(GalleryController ctrl, String value) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(
+      Duration(milliseconds: value.isEmpty ? 150 : 350),
+      () {
+        if (!mounted) return;
+        ctrl.updateSearchQuery(value);
+      },
+    );
   }
 
   void _openActiveVideoViewer() {
     final item = widget.controller.activeVideoItem;
     if (item == null) return;
     Navigator.of(context).push(
-      _fadeAlbumRoute(
-        VideoPlayerScreen(
+      PageRouteBuilder<void>(
+        opaque: false,
+        barrierColor: Colors.transparent,
+        transitionDuration: const Duration(milliseconds: 220),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
+        pageBuilder: (_, _, _) => VideoPlayerScreen(
           controller: widget.controller,
           albumTitle: widget.controller.activeVideoAlbumTitle,
           item: item,
           playlist: widget.controller.activeVideoItems,
           initialIndex: widget.controller.activeVideoIndex,
+        ),
+        transitionsBuilder: (_, animation, _, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: child,
         ),
       ),
     );
@@ -186,6 +245,10 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   void _openAlbum(AlbumItem album) {
+    if (_suppressNextAlbumTap) {
+      _suppressNextAlbumTap = false;
+      return;
+    }
     HapticFeedback.selectionClick();
     if (_albumSelectionMode) {
       _toggleAlbumSelection(album);
@@ -212,7 +275,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         AlbumDetailScreen(
           controller: widget.controller,
           albumId: album.id,
-          cachedCoverPath: album.cachedCoverPath,
+          cachedCoverPath: album.coverOverridePath ?? album.cachedCoverPath,
         ),
       ),
     );
@@ -251,6 +314,72 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     setState(() {
       _albumSelectionMode = false;
       _selectedAlbumIds.clear();
+      _isAlbumDragSelecting = false;
+      _albumDragAnchorIndex = null;
+      _albumLastHoveredIndex = null;
+      _albumDragTouchedIds.clear();
+    });
+  }
+
+  void _updateAlbumDragSelection(
+    List<AlbumItem> albums,
+    int crossAxisCount,
+    Offset globalPosition, {
+    required bool omnidirectionalTrail,
+  }) {
+    final idx = hitTestSliverGridIndex(
+      scrollViewKey: _albumsScrollViewKey,
+      sliverGridKey: _albumsGridKey,
+      scrollController: _albumsScrollController,
+      globalPosition: globalPosition,
+      crossAxisCount: crossAxisCount,
+      crossAxisSpacing: 8,
+      mainAxisSpacing: 8,
+      childAspectRatio: 1.0,
+      itemCount: albums.length,
+      horizontalPadding: 16,
+      clampOutside: !omnidirectionalTrail,
+    );
+    if (idx == null ||
+        idx < 0 ||
+        idx >= albums.length ||
+        idx == _albumLastHoveredIndex) {
+      return;
+    }
+    _albumLastHoveredIndex = idx;
+
+    if (omnidirectionalTrail) {
+      final key = _albumSelectionKey(albums[idx]);
+      if (!_albumDragTouchedIds.add(key)) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        if (_albumDragSelectValue) {
+          _selectedAlbumIds.add(key);
+        } else {
+          _selectedAlbumIds.remove(key);
+        }
+      });
+      return;
+    }
+
+    final anchor = _albumDragAnchorIndex;
+    if (anchor == null) return;
+    final start = idx < anchor ? idx : anchor;
+    final end = idx > anchor ? idx : anchor;
+    final next = Set<String>.from(_albumPreDragSelected);
+    for (var i = start; i <= end; i++) {
+      final key = _albumSelectionKey(albums[i]);
+      if (_albumDragSelectValue) {
+        next.add(key);
+      } else {
+        next.remove(key);
+      }
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _selectedAlbumIds
+        ..clear()
+        ..addAll(next);
     });
   }
 
@@ -261,8 +390,16 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   void _toggleSelectAllAlbums(List<AlbumItem> albums) {
+    HapticFeedback.lightImpact();
+    _suppressNextAlbumTap = false;
     setState(() {
-      if (_selectedAlbumIds.length == albums.length && albums.isNotEmpty) {
+      _albumSelectionMode = true;
+      final allCurrentlySelected =
+          albums.isNotEmpty &&
+          albums.every(
+            (a) => _selectedAlbumIds.contains(_albumSelectionKey(a)),
+          );
+      if (allCurrentlySelected) {
         _selectedAlbumIds.clear();
       } else {
         _selectedAlbumIds
@@ -270,6 +407,71 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
           ..addAll(albums.map(_albumSelectionKey));
       }
     });
+  }
+
+  void _onAlbumLongPressStart(
+    List<AlbumItem> albums,
+    int crossAxisCount,
+    Offset globalPosition,
+  ) {
+    if (_isAlbumDragSelecting || _isDraggingAlbum) return;
+    final idx = hitTestSliverGridIndex(
+      scrollViewKey: _albumsScrollViewKey,
+      sliverGridKey: _albumsGridKey,
+      scrollController: _albumsScrollController,
+      globalPosition: globalPosition,
+      crossAxisCount: crossAxisCount,
+      crossAxisSpacing: 8,
+      mainAxisSpacing: 8,
+      childAspectRatio: 1.0,
+      itemCount: albums.length,
+      horizontalPadding: 16,
+    );
+    if (idx == null) return;
+    HapticFeedback.lightImpact();
+    final key = _albumSelectionKey(albums[idx]);
+    final shouldSelect = !_selectedAlbumIds.contains(key);
+    setState(() {
+      _albumSelectionMode = true;
+      _isAlbumDragSelecting = true;
+      _albumDragSelectValue = shouldSelect;
+      _albumDragAnchorIndex = idx;
+      _albumLastHoveredIndex = idx;
+      _albumPreDragSelected = Set<String>.from(_selectedAlbumIds);
+      _albumDragTouchedIds
+        ..clear()
+        ..add(key);
+      if (shouldSelect) {
+        _selectedAlbumIds.add(key);
+      } else {
+        _selectedAlbumIds.remove(key);
+      }
+    });
+  }
+
+  void _onAlbumLongPressMove(
+    List<AlbumItem> albums,
+    int crossAxisCount,
+    Offset globalPosition,
+  ) {
+    if (!_isAlbumDragSelecting) return;
+    _updateAlbumDragSelection(
+      albums,
+      crossAxisCount,
+      globalPosition,
+      omnidirectionalTrail: widget.controller.settings.omnidirectionalSelection,
+    );
+  }
+
+  void _onAlbumLongPressEnd() {
+    if (_isAlbumDragSelecting) {
+      setState(() {
+        _isAlbumDragSelecting = false;
+        _albumDragAnchorIndex = null;
+        _albumLastHoveredIndex = null;
+        _albumDragTouchedIds.clear();
+      });
+    }
   }
 
   void _applyAlbumAction(
@@ -324,41 +526,76 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     _showAlbumToast(result.reset ? 'Album cover reset' : 'Album cover updated');
   }
 
+  Future<bool> _confirmPermanentTrashDelete(
+    SolariumPalette palette, {
+    required String title,
+    required String message,
+  }) => showSolariumDeleteConfirmation(
+    context: context,
+    palette: palette,
+    title: title,
+    message: message,
+  );
+
   Future<void> _deleteSelectedAlbums() async {
     if (_selectedAlbumIds.isEmpty) return;
-    final palette = SolariumPalette.fromSettings(
-      widget.controller.settings,
-      MediaQuery.platformBrightnessOf(context),
-    );
     final selected = widget.controller.visibleAlbums
         .where((album) => _selectedAlbumIds.contains(_albumSelectionKey(album)))
         .toList();
-    final confirmed = await showSolariumDeleteConfirmation(
-      context: context,
-      palette: palette,
-      title: 'Move folders to Trash?',
-      message:
-          'Move ${selected.length} selected folder${selected.length == 1 ? '' : 's'} to Trash?',
-      confirmLabel: 'Delete',
-    );
-    if (!confirmed || !mounted) {
-      _clearAlbumSelection();
-      return;
+    if (selected.isEmpty) return;
+    if (!widget.controller.settings.deleteInstantly) {
+      final palette = SolariumPalette.fromSettings(
+        widget.controller.settings,
+        MediaQuery.platformBrightnessOf(context),
+      );
+      final confirmed = await _confirmPermanentTrashDelete(
+        palette,
+        title:
+            'Delete ${selected.length} folder${selected.length == 1 ? '' : 's'}?',
+        message: 'Selected folders and their items will be deleted.',
+      );
+      if (!confirmed || !mounted) return;
     }
+    var deletedFolders = 0;
     for (final album in selected) {
-      final ids = album.items.map((item) => item.id).toSet();
-      if (ids.isNotEmpty) {
-        await widget.controller.moveItemsToTrash(album.id, ids);
+      if (await widget.controller.deleteAlbum(album.id)) {
+        deletedFolders++;
       }
     }
+    if (!mounted) return;
     _clearAlbumSelection();
     _showAlbumToast(
-      'Deleted ${selected.length} folder${selected.length == 1 ? '' : 's'}',
+      deletedFolders == 0
+          ? 'Could not delete selected folders'
+          : 'Deleted $deletedFolders folder${deletedFolders == 1 ? '' : 's'}',
     );
   }
 
   List<AlbumItem> _selectedAlbumGroups() {
     return _selectedAlbums().where((album) => album.isGroup).toList();
+  }
+
+  Future<void> _renameSelectedAlbum() async {
+    final selected = _selectedAlbums();
+    if (selected.length != 1) {
+      _showAlbumToast('Select one album to rename');
+      return;
+    }
+    final target = selected.single;
+    final palette = SolariumPalette.fromSettings(
+      widget.controller.settings,
+      MediaQuery.platformBrightnessOf(context),
+    );
+    final renamed = await showSolariumRenameDialog(
+      context: context,
+      palette: palette,
+      title: 'Rename album',
+      initialValue: target.title,
+    );
+    if (renamed == null || !mounted) return;
+    widget.controller.renameAlbum(target.id, renamed);
+    _clearAlbumSelection();
+    _showAlbumToast('Renamed to $renamed');
   }
 
   Future<void> _renameSelectedAlbumGroup() async {
@@ -405,13 +642,21 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     final item = items[index];
     if (item.isVideo) {
       Navigator.of(context).push(
-        _fadeAlbumRoute(
-          VideoPlayerScreen(
+        PageRouteBuilder<void>(
+          opaque: false,
+          barrierColor: Colors.transparent,
+          transitionDuration: const Duration(milliseconds: 200),
+          reverseTransitionDuration: const Duration(milliseconds: 160),
+          pageBuilder: (_, _, _) => VideoPlayerScreen(
             controller: widget.controller,
             albumTitle: title,
             item: item,
             playlist: items,
             initialIndex: index,
+          ),
+          transitionsBuilder: (_, animation, _, child) => FadeTransition(
+            opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+            child: child,
           ),
         ),
       );
@@ -459,7 +704,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.card,
+      backgroundColor: palette.menuSurface,
       isScrollControlled: true,
       builder: (sheetCtx) {
         return ListenableBuilder(
@@ -547,7 +792,9 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                     AlbumDetailScreen(
                                       controller: widget.controller,
                                       albumId: member.id,
-                                      cachedCoverPath: member.cachedCoverPath,
+                                      cachedCoverPath:
+                                          member.coverOverridePath ??
+                                          member.cachedCoverPath,
                                     ),
                                   ),
                                 );
@@ -606,7 +853,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         return StatefulBuilder(
           builder: (context, setModalState) {
             return AlertDialog(
-              backgroundColor: palette.card,
               title: Text(
                 'New Album',
                 style: TextStyle(
@@ -666,13 +912,19 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                   onPressed: () => Navigator.pop(context, false),
                   child: Text(
                     'Cancel',
-                    style: TextStyle(color: palette.textSecondary),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
                 FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: palette.accentPill,
-                    foregroundColor: Colors.white,
+                    backgroundColor: Theme.of(context).colorScheme.primary,
+                    foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
                   ),
                   onPressed: () => Navigator.pop(context, true),
                   child: const Text('Create'),
@@ -701,7 +953,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
           context: context,
           builder: (dialogContext) => StatefulBuilder(
             builder: (dialogContext, setDialogState) => AlertDialog(
-              backgroundColor: palette.card,
               title: Text(
                 'Choose folders',
                 style: TextStyle(
@@ -743,9 +994,28 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Cancel'),
+                  child: Text(
+                    'Cancel',
+                    style: TextStyle(
+                      color: Theme.of(dialogContext)
+                          .colorScheme
+                          .onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
                 FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Theme.of(dialogContext)
+                        .colorScheme
+                        .primary,
+                    foregroundColor: Theme.of(dialogContext)
+                        .colorScheme
+                        .onPrimary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                  ),
                   onPressed: () {
                     widget.controller.createAlbumGroup(
                       nameController.text,
@@ -772,12 +1042,18 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
 
   void _handleCornerBack(GalleryController ctrl) {
     if (ctrl.isSearching) {
+      _searchDebounce?.cancel();
       ctrl.toggleSearch(false);
       _searchController.clear();
       return;
     }
     if (ctrl.activeTab == MainNavTab.trash && _trashSelectionMode) {
       _exitTrashSelection();
+      return;
+    }
+    if (ctrl.activeTab == MainNavTab.albums &&
+        ctrl.albumFilter != AlbumFilter.photoAlbums) {
+      ctrl.setAlbumFilter(AlbumFilter.photoAlbums);
       return;
     }
     if (ctrl.activeTab != MainNavTab.albums) {
@@ -794,16 +1070,22 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       _trashSelectedIds.clear();
       _isTrashDragSelecting = false;
       _trashDragAnchorIndex = null;
+      _trashDragTouchedIds.clear();
       _trashLastHoveredIndex = null;
+      _suppressNextTrashTap = false;
     });
     _trashAutoScrollTimer?.cancel();
   }
 
   void _toggleTrashSelectAll(List<MediaItem> items) {
     HapticFeedback.lightImpact();
+    _suppressNextTrashTap = false;
     setState(() {
       _trashSelectionMode = true;
-      if (_trashSelectedIds.length == items.length && items.isNotEmpty) {
+      final allCurrentlySelected =
+          items.isNotEmpty &&
+          items.every((m) => _trashSelectedIds.contains(m.id));
+      if (allCurrentlySelected) {
         _trashSelectedIds.clear();
       } else {
         _trashSelectedIds
@@ -814,12 +1096,13 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   void _onTrashLongPressStart(List<MediaItem> items, Offset globalPosition) {
+    if (_isTrashDragSelecting) return;
     final idx = hitTestSliverGridIndex(
       scrollViewKey: _trashScrollViewKey,
       sliverGridKey: _trashGridKey,
       scrollController: _trashScrollController,
       globalPosition: globalPosition,
-      crossAxisCount: 5,
+      crossAxisCount: _trashGridColumns,
       crossAxisSpacing: 4,
       mainAxisSpacing: 4,
       childAspectRatio: 1.0,
@@ -837,6 +1120,9 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       _trashDragAnchorIndex = idx;
       _trashLastHoveredIndex = idx;
       _trashPreDragSelected = Set<String>.from(_trashSelectedIds);
+      _trashDragTouchedIds
+        ..clear()
+        ..add(item.id);
       if (shouldSelect) {
         _trashSelectedIds.add(item.id);
       } else {
@@ -846,29 +1132,58 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   void _onTrashLongPressMove(List<MediaItem> items, Offset globalPosition) {
-    if (!_isTrashDragSelecting || _trashDragAnchorIndex == null) return;
+    if (!_isTrashDragSelecting) return;
     _trashDragGlobalPos = globalPosition;
-    _updateTrashDragRange(items, globalPosition);
+    _updateTrashDragSelection(
+      items,
+      globalPosition,
+      omnidirectionalTrail: widget.controller.settings.omnidirectionalSelection,
+    );
     _updateTrashAutoScroll(items, globalPosition);
   }
 
-  void _updateTrashDragRange(List<MediaItem> items, Offset globalPosition) {
+  void _updateTrashDragSelection(
+    List<MediaItem> items,
+    Offset globalPosition, {
+    required bool omnidirectionalTrail,
+  }) {
     final idx = hitTestSliverGridIndex(
       scrollViewKey: _trashScrollViewKey,
       sliverGridKey: _trashGridKey,
       scrollController: _trashScrollController,
       globalPosition: globalPosition,
-      crossAxisCount: 5,
+      crossAxisCount: _trashGridColumns,
       crossAxisSpacing: 4,
       mainAxisSpacing: 4,
       childAspectRatio: 1.0,
       itemCount: items.length,
       horizontalPadding: 14,
+      clampOutside: !omnidirectionalTrail,
     );
-    if (idx == null || idx == _trashLastHoveredIndex) return;
+    if (idx == null ||
+        idx < 0 ||
+        idx >= items.length ||
+        idx == _trashLastHoveredIndex) {
+      return;
+    }
     _trashLastHoveredIndex = idx;
-    final start = idx < _trashDragAnchorIndex! ? idx : _trashDragAnchorIndex!;
-    final end = idx > _trashDragAnchorIndex! ? idx : _trashDragAnchorIndex!;
+    if (omnidirectionalTrail) {
+      final item = items[idx];
+      if (!_trashDragTouchedIds.add(item.id)) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        if (_trashDragSelectValue) {
+          _trashSelectedIds.add(item.id);
+        } else {
+          _trashSelectedIds.remove(item.id);
+        }
+      });
+      return;
+    }
+    final anchor = _trashDragAnchorIndex;
+    if (anchor == null) return;
+    final start = idx < anchor ? idx : anchor;
+    final end = idx > anchor ? idx : anchor;
     final next = Set<String>.from(_trashPreDragSelected);
     for (var i = start; i <= end; i++) {
       if (_trashDragSelectValue) {
@@ -918,10 +1233,313 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       if (nextOffset != pos.pixels) {
         _trashScrollController.jumpTo(nextOffset);
         if (_trashDragGlobalPos != null) {
-          _updateTrashDragRange(items, _trashDragGlobalPos!);
+          _updateTrashDragSelection(
+            items,
+            _trashDragGlobalPos!,
+            omnidirectionalTrail:
+                widget.controller.settings.omnidirectionalSelection,
+          );
         }
       }
     });
+  }
+
+  void _exitFavSelection() {
+    setState(() {
+      _favSelectionMode = false;
+      _isFavDragSelecting = false;
+      _favSelectedIds.clear();
+      _favDragAnchorIndex = null;
+      _favDragTouchedIds.clear();
+      _favLastHoveredIndex = null;
+      _suppressNextFavTap = false;
+    });
+  }
+
+  void _onFavLongPressStart(List<MediaItem> items, Offset globalPosition) {
+    if (_isFavDragSelecting) return;
+    final idx = hitTestSliverGridIndex(
+      scrollViewKey: _favScrollViewKey,
+      sliverGridKey: _favGridKey,
+      scrollController: _favScrollController,
+      globalPosition: globalPosition,
+      crossAxisCount: _favGridColumns,
+      crossAxisSpacing: 4,
+      mainAxisSpacing: 4,
+      childAspectRatio: 1.0,
+      itemCount: items.length,
+    );
+    if (idx == null) return;
+    HapticFeedback.lightImpact();
+    final item = items[idx];
+    final shouldSelect = !_favSelectedIds.contains(item.id);
+    setState(() {
+      _favSelectionMode = true;
+      _isFavDragSelecting = true;
+      _favDragSelectValue = shouldSelect;
+      _favDragAnchorIndex = idx;
+      _favLastHoveredIndex = idx;
+      _favPreDragSelected = Set<String>.from(_favSelectedIds);
+      _favDragTouchedIds
+        ..clear()
+        ..add(item.id);
+      if (shouldSelect) {
+        _favSelectedIds.add(item.id);
+      } else {
+        _favSelectedIds.remove(item.id);
+      }
+    });
+  }
+
+  void _onFavLongPressMove(List<MediaItem> items, Offset globalPosition) {
+    if (!_isFavDragSelecting) return;
+    _updateFavDragSelection(
+      items,
+      globalPosition,
+      omnidirectionalTrail: widget.controller.settings.omnidirectionalSelection,
+    );
+  }
+
+  void _updateFavDragSelection(
+    List<MediaItem> items,
+    Offset globalPosition, {
+    required bool omnidirectionalTrail,
+  }) {
+    final idx = hitTestSliverGridIndex(
+      scrollViewKey: _favScrollViewKey,
+      sliverGridKey: _favGridKey,
+      scrollController: _favScrollController,
+      globalPosition: globalPosition,
+      crossAxisCount: _favGridColumns,
+      crossAxisSpacing: 4,
+      mainAxisSpacing: 4,
+      childAspectRatio: 1.0,
+      itemCount: items.length,
+      clampOutside: !omnidirectionalTrail,
+    );
+    if (idx == null ||
+        idx < 0 ||
+        idx >= items.length ||
+        idx == _favLastHoveredIndex) {
+      return;
+    }
+    _favLastHoveredIndex = idx;
+    if (omnidirectionalTrail) {
+      final item = items[idx];
+      if (!_favDragTouchedIds.add(item.id)) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        if (_favDragSelectValue) {
+          _favSelectedIds.add(item.id);
+        } else {
+          _favSelectedIds.remove(item.id);
+        }
+      });
+      return;
+    }
+    final anchor = _favDragAnchorIndex;
+    if (anchor == null) return;
+    final start = idx < anchor ? idx : anchor;
+    final end = idx > anchor ? idx : anchor;
+    final next = Set<String>.from(_favPreDragSelected);
+    for (var i = start; i <= end; i++) {
+      if (_favDragSelectValue) {
+        next.add(items[i].id);
+      } else {
+        next.remove(items[i].id);
+      }
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _favSelectedIds
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  void _onFavLongPressEnd() {
+    if (_isFavDragSelecting) {
+      setState(() {
+        _isFavDragSelecting = false;
+        _favDragAnchorIndex = null;
+        _favDragTouchedIds.clear();
+        _favLastHoveredIndex = null;
+      });
+    }
+  }
+
+  void _exitExploreSelection() {
+    setState(() {
+      _exploreSelectionMode = false;
+      _isExploreDragSelecting = false;
+      _exploreSelectedIds.clear();
+      _exploreDragAnchorIndex = null;
+      _exploreDragTouchedIds.clear();
+      _exploreLastHoveredIndex = null;
+      _pendingExploreOmnidirPos = null;
+      _pendingExploreOmnidirIdx = null;
+      _suppressNextExploreTap = false;
+    });
+  }
+
+  void _toggleExploreSelectAll(List<MediaItem> items) {
+    HapticFeedback.lightImpact();
+    _suppressNextExploreTap = false;
+    setState(() {
+      _exploreSelectionMode = true;
+      final allCurrentlySelected =
+          items.isNotEmpty &&
+          items.every((m) => _exploreSelectedIds.contains(m.id));
+      if (allCurrentlySelected) {
+        _exploreSelectedIds.clear();
+      } else {
+        _exploreSelectedIds
+          ..clear()
+          ..addAll(items.map((m) => m.id));
+      }
+    });
+  }
+
+  Map<String, Set<String>> _groupExploreIdsByAlbum(List<MediaItem> items) {
+    final grouped = <String, Set<String>>{};
+    for (final item in items) {
+      if (!_exploreSelectedIds.contains(item.id)) continue;
+      final albumId = item.sourceAlbumId ?? '';
+      if (albumId.isEmpty) continue;
+      grouped.putIfAbsent(albumId, () => <String>{}).add(item.id);
+    }
+    return grouped;
+  }
+
+  int? _hitTestExploreGrid(
+    int itemCount,
+    int crossAxisCount,
+    Offset globalPosition, {
+    bool clampOutside = false,
+  }) {
+    return hitTestSliverGridIndex(
+      scrollViewKey: _exploreScrollViewKey,
+      sliverGridKey: _exploreGridKey,
+      scrollController: _exploreScrollController,
+      globalPosition: globalPosition,
+      crossAxisCount: crossAxisCount,
+      crossAxisSpacing: 1.5,
+      mainAxisSpacing: 1.5,
+      childAspectRatio: 1.0,
+      itemCount: itemCount,
+      horizontalPadding: 0,
+      clampOutside: clampOutside,
+    );
+  }
+
+  void _updateExploreDragSelection(
+    List<MediaItem> items,
+    int crossAxisCount,
+    Offset globalPosition, {
+    required bool omnidirectionalTrail,
+  }) {
+    final idx = _hitTestExploreGrid(
+      items.length,
+      crossAxisCount,
+      globalPosition,
+      clampOutside: !omnidirectionalTrail,
+    );
+    if (idx == null ||
+        idx < 0 ||
+        idx >= items.length ||
+        idx == _exploreLastHoveredIndex) {
+      return;
+    }
+    _exploreLastHoveredIndex = idx;
+    if (omnidirectionalTrail) {
+      final item = items[idx];
+      if (!_exploreDragTouchedIds.add(item.id)) return;
+      HapticFeedback.lightImpact();
+      setState(() {
+        if (_exploreDragSelectValue) {
+          _exploreSelectedIds.add(item.id);
+        } else {
+          _exploreSelectedIds.remove(item.id);
+        }
+      });
+      return;
+    }
+    final anchor = _exploreDragAnchorIndex;
+    if (anchor == null) return;
+    final start = idx < anchor ? idx : anchor;
+    final end = idx > anchor ? idx : anchor;
+    final next = Set<String>.from(_explorePreDragSelected);
+    for (var i = start; i <= end; i++) {
+      if (_exploreDragSelectValue) {
+        next.add(items[i].id);
+      } else {
+        next.remove(items[i].id);
+      }
+    }
+    HapticFeedback.lightImpact();
+    setState(() {
+      _exploreSelectedIds
+        ..clear()
+        ..addAll(next);
+    });
+  }
+
+  void _onExploreLongPressStart(
+    List<MediaItem> items,
+    int crossAxisCount,
+    Offset globalPosition,
+  ) {
+    if (_isExploreDragSelecting) return;
+    final idx = _hitTestExploreGrid(
+      items.length,
+      crossAxisCount,
+      globalPosition,
+    );
+    if (idx == null) return;
+    HapticFeedback.lightImpact();
+    final item = items[idx];
+    final shouldSelect = !_exploreSelectedIds.contains(item.id);
+    setState(() {
+      _exploreSelectionMode = true;
+      _isExploreDragSelecting = true;
+      _exploreDragSelectValue = shouldSelect;
+      _exploreDragAnchorIndex = idx;
+      _exploreLastHoveredIndex = idx;
+      _explorePreDragSelected = Set<String>.from(_exploreSelectedIds);
+      _exploreDragTouchedIds
+        ..clear()
+        ..add(item.id);
+      if (shouldSelect) {
+        _exploreSelectedIds.add(item.id);
+      } else {
+        _exploreSelectedIds.remove(item.id);
+      }
+    });
+  }
+
+  void _onExploreLongPressMove(
+    List<MediaItem> items,
+    int crossAxisCount,
+    Offset globalPosition,
+  ) {
+    if (!_isExploreDragSelecting) return;
+    _updateExploreDragSelection(
+      items,
+      crossAxisCount,
+      globalPosition,
+      omnidirectionalTrail: widget.controller.settings.omnidirectionalSelection,
+    );
+  }
+
+  void _onExploreLongPressEnd() {
+    if (_isExploreDragSelecting) {
+      setState(() {
+        _isExploreDragSelecting = false;
+        _exploreDragAnchorIndex = null;
+        _exploreDragTouchedIds.clear();
+        _exploreLastHoveredIndex = null;
+      });
+    }
   }
 
   void _onTrashLongPressEnd() {
@@ -931,6 +1549,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       setState(() {
         _isTrashDragSelecting = false;
         _trashDragAnchorIndex = null;
+        _trashDragTouchedIds.clear();
         _trashLastHoveredIndex = null;
       });
     }
@@ -959,47 +1578,63 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
             ctrl.activeTab == MainNavTab.trash && _trashSelectionMode;
         final trashItems = ctrl.trashItems;
 
-        return WillPopScope(
-          onWillPop: () async {
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
             if (ctrl.isSearching) {
               _handleCornerBack(ctrl);
-              return false;
+              return;
             }
             if (showTrashSelectionBar) {
               _exitTrashSelection();
-              return false;
+              return;
+            }
+            if (ctrl.activeTab == MainNavTab.favourites && _favSelectionMode) {
+              _exitFavSelection();
+              return;
+            }
+            if (ctrl.activeTab == MainNavTab.explore && _exploreSelectionMode) {
+              _exitExploreSelection();
+              return;
             }
             if (_albumSelectionMode) {
               _closeAlbumSelection();
-              return false;
+              return;
             }
             if (ctrl.activeTab == MainNavTab.albums &&
-                ctrl.albumFilter == AlbumFilter.videoAlbums) {
+                ctrl.albumFilter != AlbumFilter.photoAlbums) {
               ctrl.setAlbumFilter(AlbumFilter.photoAlbums);
               showSolariumToast(context, 'Photo Albums', bottom: 112);
-              return false;
+              return;
             }
             if (ctrl.activeTab != MainNavTab.albums) {
               ctrl.setActiveTab(MainNavTab.albums);
               showSolariumToast(context, 'Albums', bottom: 112);
-              return false;
+              return;
             }
             final now = DateTime.now();
             if (_lastBackPress != null &&
                 now.difference(_lastBackPress!) <= const Duration(seconds: 2)) {
               await SystemNavigator.pop();
-              return false;
+              return;
             }
             _lastBackPress = now;
             showSolariumToast(context, 'Tap back again to exit', bottom: 112);
-            return false;
           },
           child: Scaffold(
+            resizeToAvoidBottomInset: false,
             backgroundColor: palette.background,
             body: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onLongPress: () {
-                if (_isDraggingAlbum || _isTrashDragSelecting) return;
+                if (_isDraggingAlbum ||
+                    _isAlbumDragSelecting ||
+                    _isTrashDragSelecting ||
+                    _isFavDragSelecting ||
+                    _isExploreDragSelecting) {
+                  return;
+                }
                 HapticFeedback.lightImpact();
                 _openMoreOptions(ctrl, palette);
               },
@@ -1075,16 +1710,13 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             onDeletePermanently: () async {
                               if (_trashSelectedIds.isEmpty) return;
                               final count = _trashSelectedIds.length;
-                              final confirmed =
-                                  await showSolariumDeleteConfirmation(
-                                    context: this.context,
-                                    palette: palette,
-                                    title: 'Delete permanently?',
-                                    message:
-                                        'Permanently delete $count item${count == 1 ? '' : 's'}? This cannot be undone.',
-                                    confirmLabel: 'Permanently Delete',
-                                  );
-                              if (!confirmed) return;
+                              final confirmed = await _confirmPermanentTrashDelete(
+                                palette,
+                                title:
+                                    'Delete $count item${count == 1 ? '' : 's'} permanently?',
+                                message: 'These items will be permanently removed and cannot be recovered.',
+                              );
+                              if (!confirmed || !mounted) return;
                               final ok = await ctrl.permanentlyDeleteTrashItems(
                                 Set<String>.from(_trashSelectedIds),
                               );
@@ -1092,7 +1724,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                               if (!ok) {
                                 showSolariumToast(
                                   this.context,
-                                  'Storage permission is required to delete',
+                                  'Could not delete selected items',
                                 );
                                 return;
                               }
@@ -1132,6 +1764,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             hasPinned: hasPinnedSelection,
                             allPinned: allSelectedPinned,
                             onCover: _setSelectedAlbumCover,
+                            onRename: _renameSelectedAlbum,
                             onPin: () => _setSelectedAlbumsPinned(true),
                             onUnpin: () => _setSelectedAlbumsPinned(false),
                             onHide: () => _applyAlbumAction(
@@ -1156,45 +1789,268 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                         ],
                       ),
                     )
+                  else if (_exploreSelectionMode &&
+                      ctrl.activeTab == MainNavTab.explore)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: MediaQuery.paddingOf(context).bottom + 14,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          FloatingSelectionCountPill(
+                            palette: palette,
+                            selectedCount: _exploreSelectedIds.length,
+                            allSelected:
+                                ctrl.exploreMediaItems.isNotEmpty &&
+                                _exploreSelectedIds.length ==
+                                    ctrl.exploreMediaItems.length,
+                            onClose: _exitExploreSelection,
+                            onToggleSelectAll: () =>
+                                _toggleExploreSelectAll(ctrl.exploreMediaItems),
+                          ),
+                          const SizedBox(height: 8),
+                          AlbumSelectionActionBar(
+                            palette: palette,
+                            canRename: _exploreSelectedIds.length == 1,
+                            onMove: () async {
+                              if (_exploreSelectedIds.isEmpty) return;
+                              final target = await showTargetAlbumPickerSheet(
+                                context: this.context,
+                                controller: ctrl,
+                                palette: palette,
+                                title:
+                                    'Move ${_exploreSelectedIds.length} items to',
+                              );
+                              if (target == null || !mounted) return;
+                              final grouped = _groupExploreIdsByAlbum(
+                                ctrl.exploreMediaItems,
+                              );
+                              final count = _exploreSelectedIds.length;
+                              for (final entry in grouped.entries) {
+                                await ctrl.moveItemsToAlbum(
+                                  entry.key,
+                                  entry.value,
+                                  target.id,
+                                );
+                              }
+                              if (!mounted) return;
+                              _exitExploreSelection();
+                              _showAlbumToast(
+                                'Moved $count item${count == 1 ? '' : 's'} to "${target.title}"',
+                              );
+                            },
+                            onCopy: () async {
+                              if (_exploreSelectedIds.isEmpty) return;
+                              final target = await showTargetAlbumPickerSheet(
+                                context: this.context,
+                                controller: ctrl,
+                                palette: palette,
+                                title:
+                                    'Copy ${_exploreSelectedIds.length} items to',
+                              );
+                              if (target == null || !mounted) return;
+                              final grouped = _groupExploreIdsByAlbum(
+                                ctrl.exploreMediaItems,
+                              );
+                              final count = _exploreSelectedIds.length;
+                              for (final entry in grouped.entries) {
+                                await ctrl.copyItemsToAlbum(
+                                  entry.key,
+                                  entry.value,
+                                  target.id,
+                                );
+                              }
+                              if (!mounted) return;
+                              _exitExploreSelection();
+                              _showAlbumToast(
+                                'Copied $count item${count == 1 ? '' : 's'} to "${target.title}"',
+                              );
+                            },
+                            onShare: () async {
+                              final selected = ctrl.exploreMediaItems
+                                  .where(
+                                    (m) => _exploreSelectedIds.contains(m.id),
+                                  )
+                                  .toList();
+                              if (selected.isEmpty) return;
+                              await ctrl.shareItems(selected);
+                              if (!mounted) return;
+                              _exitExploreSelection();
+                            },
+                            onFavourite: () {
+                              final selected = ctrl.exploreMediaItems
+                                  .where(
+                                    (m) => _exploreSelectedIds.contains(m.id),
+                                  )
+                                  .toList();
+                              if (selected.isEmpty) return;
+                              for (final item in selected) {
+                                ctrl.toggleMediaFavorite(
+                                  item.sourceAlbumId ?? '',
+                                  item.id,
+                                );
+                              }
+                              _exitExploreSelection();
+                              _showAlbumToast(
+                                'Updated favourites for ${selected.length} item${selected.length == 1 ? '' : 's'}',
+                              );
+                            },
+                            onRename: () async {
+                              if (_exploreSelectedIds.length != 1) return;
+                              final id = _exploreSelectedIds.first;
+                              final current = ctrl.exploreMediaItems.firstWhere(
+                                (m) => m.id == id,
+                              );
+                              final nextName = await showSolariumRenameDialog(
+                                context: this.context,
+                                palette: palette,
+                                title: 'Rename media',
+                                initialValue:
+                                    GalleryController.extractMediaBaseTitle(
+                                      current,
+                                    ),
+                              );
+                              if (nextName == null) return;
+                              ctrl.renameMediaItem(
+                                current.sourceAlbumId ?? '',
+                                id,
+                                nextName,
+                              );
+                              if (!mounted) return;
+                              _exitExploreSelection();
+                              _showAlbumToast('Renamed to $nextName');
+                            },
+                            onRenameBatch: () async {
+                              if (_exploreSelectedIds.length < 2) return;
+                              final selected = ctrl.exploreMediaItems
+                                  .where(
+                                    (m) => _exploreSelectedIds.contains(m.id),
+                                  )
+                                  .toList();
+                              final base = await showSolariumBatchRenameDialog(
+                                context: this.context,
+                                palette: palette,
+                                selectedItems: selected,
+                              );
+                              if (base == null ||
+                                  base.baseName.trim().isEmpty) {
+                                return;
+                              }
+                              var renamedCount = 0;
+                              var idx = base.startIndex;
+                              for (final item in selected) {
+                                final res = await ctrl.renameMediaItemsBatch(
+                                  item.sourceAlbumId ?? '',
+                                  [item.id],
+                                  base.baseName,
+                                  startIndex: idx,
+                                );
+                                renamedCount += res.renamedCount;
+                                idx += 1;
+                              }
+                              if (!mounted) return;
+                              _exitExploreSelection();
+                              _showAlbumToast(
+                                'Renamed $renamedCount item${renamedCount == 1 ? '' : 's'}',
+                              );
+                            },
+                            onDelete: () async {
+                              if (_exploreSelectedIds.isEmpty) return;
+                              final count = _exploreSelectedIds.length;
+                              if (!ctrl.settings.deleteInstantly) {
+                                final confirmed = await _confirmPermanentTrashDelete(
+                                  palette,
+                                  title:
+                                      'Delete $count item${count == 1 ? '' : 's'}?',
+                                  message:
+                                      'Selected items will be moved to Trash.',
+                                );
+                                if (!confirmed || !mounted) return;
+                              }
+                              final grouped = _groupExploreIdsByAlbum(
+                                ctrl.exploreMediaItems,
+                              );
+                              var deletedAny = false;
+                              for (final entry in grouped.entries) {
+                                if (await ctrl.moveItemsToTrash(
+                                  entry.key,
+                                  entry.value,
+                                )) {
+                                  deletedAny = true;
+                                }
+                              }
+                              if (!mounted) return;
+                              _exitExploreSelection();
+                              _showAlbumToast(
+                                deletedAny
+                                    ? 'Moved $count item${count == 1 ? '' : 's'} to Trash'
+                                    : 'Could not delete selected items',
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    )
                   else
                     Positioned(
                       left: 0,
                       right: 0,
                       bottom: MediaQuery.paddingOf(context).bottom + 12,
-                      child: SolariumFloatingNavBar(
-                        palette: palette,
-                        activeTab: ctrl.activeTab,
-                        visibleTabs: ctrl.settings.visibleNavTabs,
-                        navigationOrder: ctrl.settings.navigationOrder,
-                        onReorder: ctrl.setNavigationOrder,
-                        isSearching: ctrl.isSearching,
-                        onSelectTab: (tab) {
-                          if (tab != MainNavTab.trash && _trashSelectionMode) {
-                            _exitTrashSelection();
-                          }
-                          ctrl.setActiveTab(tab);
-                        },
-                        onToggleSearch: () {
-                          ctrl.toggleSearch();
-                          if (!ctrl.isSearching) {
-                            _searchController.clear();
-                          } else if (ctrl.activeTab != MainNavTab.albums) {
-                            ctrl.setActiveTab(MainNavTab.albums);
-                          }
-                          if (ctrl.isSearching) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted) {
-                                _searchController.selection =
-                                    TextSelection.collapsed(
-                                      offset: _searchController.text.length,
-                                    );
-                                _searchFocusNode.requestFocus();
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (ctrl.activeVideoItem != null &&
+                              ctrl.activeVideoController != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: ActiveVideoMiniBar(
+                                controller: ctrl,
+                                palette: palette,
+                                onOpen: _openActiveVideoViewer,
+                              ),
+                            ),
+                          SolariumFloatingNavBar(
+                            palette: palette,
+                            activeTab: ctrl.activeTab,
+                            visibleTabs: ctrl.settings.visibleNavTabs,
+                            navigationOrder: ctrl.settings.navigationOrder,
+                            onReorder: ctrl.setNavigationOrder,
+                            isSearching: ctrl.isSearching,
+                            onSelectTab: (tab) {
+                              if (tab != MainNavTab.trash &&
+                                  _trashSelectionMode) {
+                                _exitTrashSelection();
                               }
-                            });
-                          }
-                        },
-                        onOpenSettings: _openSettings,
-                        onOpenSidebar: () => _openMoreOptions(ctrl, palette),
+                              ctrl.setActiveTab(tab);
+                            },
+                            onToggleSearch: () {
+                              ctrl.toggleSearch();
+                              if (!ctrl.isSearching) {
+                                _searchDebounce?.cancel();
+                                _searchController.clear();
+                              } else if (ctrl.activeTab != MainNavTab.albums) {
+                                ctrl.setActiveTab(MainNavTab.albums);
+                              }
+                              if (ctrl.isSearching) {
+                                WidgetsBinding.instance.addPostFrameCallback((
+                                  _,
+                                ) {
+                                  if (mounted) {
+                                    _searchController.selection =
+                                        TextSelection.collapsed(
+                                          offset: _searchController.text.length,
+                                        );
+                                    _searchFocusNode.requestFocus();
+                                  }
+                                });
+                              }
+                            },
+                            onOpenSettings: _openSettings,
+                            onOpenSidebar: () =>
+                                _openMoreOptions(ctrl, palette),
+                          ),
+                        ],
                       ),
                     ),
                 ],
@@ -1209,12 +2065,28 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   Widget _buildTopBar(GalleryController ctrl, SolariumPalette palette) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: GestureDetector(
-          onTap: () => ctrl.setActiveTab(MainNavTab.albums),
-          child: const SolariumLogo(size: 38),
-        ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: () => ctrl.setActiveTab(MainNavTab.albums),
+            child: const SolariumLogo(size: 38),
+          ),
+          const Spacer(),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => showSolariumFeaturesDialog(context, palette),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Image.asset(
+                'asset/features_star.png',
+                width: 34,
+                height: 34,
+                color: palette.textPrimary,
+                filterQuality: FilterQuality.high,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1227,163 +2099,324 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     final searchResults = ctrl.isSearching
         ? ctrl.performUniversalSearch()
         : null;
-    final showUniversalMedia =
-        ctrl.isSearching &&
-        (ctrl.searchQuery.trim().isNotEmpty ||
-            ctrl.searchType != UniversalSearchType.all);
+    final showUniversalMedia = ctrl.isSearching;
 
     return ExpressiveRefreshIndicator(
       key: _refreshKey,
       color: palette.accentSoftText,
       onRefresh: ctrl.loadDeviceMedia,
-      child: GestureDetector(
-        onScaleStart: (details) {
-          _albumPinchBase = ctrl.albumGridColumns.toDouble();
-          _lastAlbumPinchColumn = ctrl.albumGridColumns;
-        },
-        onScaleUpdate: (details) {
-          if (details.scale == 1.0) return;
-          final next = (_albumPinchBase / details.scale).round().clamp(1, 10);
-          if (next != _lastAlbumPinchColumn) {
-            _lastAlbumPinchColumn = next;
-            HapticFeedback.selectionClick();
+      child: Listener(
+        onPointerDown: (e) {
+          _albumPointers[e.pointer] = e.position;
+          _latestAlbums = albums;
+          if (_albumPointers.length == 1 &&
+              _albumSelectionMode &&
+              ctrl.settings.omnidirectionalSelection &&
+              !_isAlbumDragSelecting &&
+              !_isDraggingAlbum) {
+            final idx = hitTestSliverGridIndex(
+              scrollViewKey: _albumsScrollViewKey,
+              sliverGridKey: _albumsGridKey,
+              scrollController: _albumsScrollController,
+              globalPosition: e.position,
+              crossAxisCount: ctrl.albumGridColumns,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 1.0,
+              itemCount: _latestAlbums.length,
+              horizontalPadding: 16,
+            );
+            if (idx != null) {
+              _pendingAlbumDragPos = e.position;
+              _pendingAlbumDragIdx = idx;
+            }
+          } else if (_albumPointers.length >= 2) {
+            _pendingAlbumDragPos = null;
+            _pendingAlbumDragIdx = null;
           }
-          ctrl.setAlbumGridColumns(next);
+          if (_albumPointers.length == 2) {
+            final pts = _albumPointers.values.toList();
+            _albumPinchStartDist = (pts[0] - pts[1]).distance;
+            _albumPinchLastFocalPoint = Offset(
+              (pts[0].dx + pts[1].dx) / 2,
+              (pts[0].dy + pts[1].dy) / 2,
+            );
+            _albumPinchBase = ctrl.albumGridColumns.toDouble();
+            _lastAlbumPinchColumn = ctrl.albumGridColumns;
+            if (!_isAlbumPinching) setState(() => _isAlbumPinching = true);
+          }
         },
-        child: CustomScrollView(
-          physics: const BouncingScrollPhysics(
-            parent: AlwaysScrollableScrollPhysics(),
+        onPointerMove: (e) {
+          if (!_albumPointers.containsKey(e.pointer)) return;
+          _albumPointers[e.pointer] = e.position;
+          if (_albumPointers.length == 1 &&
+              !_isAlbumDragSelecting &&
+              !_isDraggingAlbum &&
+              _pendingAlbumDragPos != null &&
+              _pendingAlbumDragIdx != null &&
+              _albumSelectionMode) {
+            if ((e.position - _pendingAlbumDragPos!).distance > 8) {
+              final anchorIdx = _pendingAlbumDragIdx!;
+              _pendingAlbumDragPos = null;
+              _pendingAlbumDragIdx = null;
+              if (anchorIdx >= 0 && anchorIdx < _latestAlbums.length) {
+                final key = _albumSelectionKey(_latestAlbums[anchorIdx]);
+                final shouldSelect = !_selectedAlbumIds.contains(key);
+                HapticFeedback.lightImpact();
+                setState(() {
+                  _suppressNextAlbumTap = true;
+                  _isAlbumDragSelecting = true;
+                  _albumDragSelectValue = shouldSelect;
+                  _albumDragAnchorIndex = anchorIdx;
+                  _albumLastHoveredIndex = anchorIdx;
+                  _albumPreDragSelected = Set<String>.from(_selectedAlbumIds);
+                  _albumDragTouchedIds
+                    ..clear()
+                    ..add(key);
+                  if (shouldSelect) {
+                    _selectedAlbumIds.add(key);
+                  } else {
+                    _selectedAlbumIds.remove(key);
+                  }
+                });
+                _updateAlbumDragSelection(
+                  _latestAlbums,
+                  ctrl.albumGridColumns,
+                  e.position,
+                  omnidirectionalTrail: ctrl.settings.omnidirectionalSelection,
+                );
+              }
+              return;
+            }
+          }
+          if (_albumPointers.length == 1 &&
+              _isAlbumDragSelecting &&
+              _albumSelectionMode) {
+            _updateAlbumDragSelection(
+              _latestAlbums,
+              ctrl.albumGridColumns,
+              e.position,
+              omnidirectionalTrail: ctrl.settings.omnidirectionalSelection,
+            );
+            return;
+          }
+          if (_albumPointers.length == 2 &&
+              _albumPinchStartDist != null &&
+              _albumPinchStartDist! > 0) {
+            final pts = _albumPointers.values.toList();
+            final distance = (pts[0] - pts[1]).distance;
+            if (distance <= 0) return;
+            final focal = Offset(
+              (pts[0].dx + pts[1].dx) / 2,
+              (pts[0].dy + pts[1].dy) / 2,
+            );
+            final lastFocal = _albumPinchLastFocalPoint;
+            if (lastFocal != null && _albumsScrollController.hasClients) {
+              final nextOffset =
+                  (_albumsScrollController.offset - (focal.dy - lastFocal.dy))
+                      .clamp(
+                        0.0,
+                        _albumsScrollController.position.maxScrollExtent,
+                      );
+              if (nextOffset != _albumsScrollController.offset) {
+                _albumsScrollController.jumpTo(nextOffset);
+              }
+            }
+            _albumPinchLastFocalPoint = focal;
+            final scale = distance / _albumPinchStartDist!;
+            final next = (_albumPinchBase / scale).round().clamp(1, 10);
+            if (next != _lastAlbumPinchColumn) {
+              _lastAlbumPinchColumn = next;
+              HapticFeedback.selectionClick();
+            }
+            ctrl.setAlbumGridColumns(next);
+          }
+        },
+        onPointerUp: (e) {
+          _albumPointers.remove(e.pointer);
+          _pendingAlbumDragPos = null;
+          _pendingAlbumDragIdx = null;
+          if (_albumPointers.isEmpty && _isAlbumDragSelecting) {
+            setState(() {
+              _isAlbumDragSelecting = false;
+              _albumDragAnchorIndex = null;
+              _albumLastHoveredIndex = null;
+              _albumDragTouchedIds.clear();
+            });
+          }
+          if (_albumPointers.isEmpty && _suppressNextAlbumTap) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _suppressNextAlbumTap = false;
+            });
+          }
+          if (_albumPointers.length == 2) {
+            final pts = _albumPointers.values.toList();
+            _albumPinchStartDist = (pts[0] - pts[1]).distance;
+            _albumPinchLastFocalPoint = Offset(
+              (pts[0].dx + pts[1].dx) / 2,
+              (pts[0].dy + pts[1].dy) / 2,
+            );
+            _albumPinchBase = ctrl.albumGridColumns.toDouble();
+          } else if (_albumPointers.length < 2) {
+            _albumPinchStartDist = null;
+            _albumPinchLastFocalPoint = null;
+            if (_isAlbumPinching) setState(() => _isAlbumPinching = false);
+          }
+        },
+        onPointerCancel: (e) {
+          _albumPointers.remove(e.pointer);
+          _pendingAlbumDragPos = null;
+          _pendingAlbumDragIdx = null;
+          if (_albumPointers.isEmpty && _isAlbumDragSelecting) {
+            setState(() {
+              _isAlbumDragSelecting = false;
+              _albumDragAnchorIndex = null;
+              _albumLastHoveredIndex = null;
+              _albumDragTouchedIds.clear();
+            });
+          }
+          if (_albumPointers.isEmpty && _suppressNextAlbumTap) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _suppressNextAlbumTap = false;
+            });
+          }
+          if (_albumPointers.length < 2) {
+            _albumPinchStartDist = null;
+            _albumPinchLastFocalPoint = null;
+            if (_isAlbumPinching) setState(() => _isAlbumPinching = false);
+          }
+        },
+        child: GestureDetector(
+          onLongPressStart: (d) => _onAlbumLongPressStart(
+            albums,
+            ctrl.albumGridColumns,
+            d.globalPosition,
           ),
-          controller: _albumsScrollController,
-          cacheExtent: 1200,
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  'Albums',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: palette.textPrimary,
-                                    fontSize: 21,
-                                    fontWeight: FontWeight.w800,
+          onLongPressMoveUpdate: (d) => _onAlbumLongPressMove(
+            albums,
+            ctrl.albumGridColumns,
+            d.globalPosition,
+          ),
+          onLongPressEnd: (_) => _onAlbumLongPressEnd(),
+          onLongPressCancel: _onAlbumLongPressEnd,
+          child: CustomScrollView(
+            key: _albumsScrollViewKey,
+            physics:
+                (_isAlbumPinching ||
+                    _isAlbumDragSelecting ||
+                    (_albumSelectionMode &&
+                        ctrl.settings.omnidirectionalSelection))
+                ? const NeverScrollableScrollPhysics()
+                : const BouncingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+            controller: _albumsScrollController,
+            cacheExtent: 600,
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'Albums',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontSize: 21,
+                                      fontWeight: FontWeight.w800,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '${albums.length}',
-                                style: TextStyle(
-                                  color: palette.textSecondary,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${albums.length}',
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        _HeaderActionChip(
-                          palette: palette,
-                          label: ctrl.sortModeLabel,
-                          onTap: ctrl.cycleSortMode,
-                        ),
-                        const SizedBox(width: 6),
-                        _HeaderIconChip(
-                          palette: palette,
-                          icon: ctrl.sortAscending
-                              ? Icons.arrow_upward_rounded
-                              : Icons.arrow_downward_rounded,
-                          onTap: ctrl.toggleSortDirection,
-                        ),
-                        const SizedBox(width: 6),
-                        _HeaderIconChip(
-                          palette: palette,
-                          icon: Icons.grid_view_rounded,
-                          onTap: ctrl.cycleAlbumGridColumns,
-                        ),
-                        const SizedBox(width: 6),
-                        _HeaderIconChip(
-                          palette: palette,
-                          icon: Icons.add_rounded,
-                          isAccent: true,
-                          onTap: () => _showCreateAlbumDialog(palette),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _FilterPill(
-                            label: 'All',
-                            selected: ctrl.albumFilter == AlbumFilter.all,
+                          const SizedBox(width: 8),
+                          _HeaderActionChip(
                             palette: palette,
-                            onTap: () => ctrl.setAlbumFilter(AlbumFilter.all),
+                            label: ctrl.sortModeLabel,
+                            onTap: ctrl.cycleSortMode,
                           ),
-                        ),
-                        const SizedBox(width: 3),
-                        Expanded(
-                          child: _FilterPill(
-                            label: 'Photo albums',
-                            selected:
-                                ctrl.albumFilter == AlbumFilter.photoAlbums,
+                          const SizedBox(width: 6),
+                          _HeaderIconChip(
                             palette: palette,
-                            onTap: () =>
-                                ctrl.setAlbumFilter(AlbumFilter.photoAlbums),
+                            icon: ctrl.sortAscending
+                                ? Icons.arrow_upward_rounded
+                                : Icons.arrow_downward_rounded,
+                            onTap: ctrl.toggleSortDirection,
                           ),
-                        ),
-                        const SizedBox(width: 3),
-                        Expanded(
-                          child: _FilterPill(
-                            label: 'Video albums',
-                            selected:
-                                ctrl.albumFilter == AlbumFilter.videoAlbums,
+                          const SizedBox(width: 6),
+                          _HeaderIconChip(
                             palette: palette,
-                            onTap: () =>
-                                ctrl.setAlbumFilter(AlbumFilter.videoAlbums),
+                            icon: Icons.grid_view_rounded,
+                            onTap: ctrl.cycleAlbumGridColumns,
                           ),
-                        ),
-                      ],
-                    ),
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 300),
-                      curve: Curves.easeOutCubic,
-                      child: ctrl.isSearching
-                          ? Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 260),
-                                switchInCurve: Curves.easeOutCubic,
-                                switchOutCurve: Curves.easeInCubic,
-                                transitionBuilder: (child, animation) {
-                                  final offset = Tween<Offset>(
-                                    begin: const Offset(0, -0.08),
-                                    end: Offset.zero,
-                                  ).animate(animation);
-                                  return FadeTransition(
-                                    opacity: animation,
-                                    child: SlideTransition(
-                                      position: offset,
-                                      child: ScaleTransition(
-                                        scale: Tween<double>(
-                                          begin: 0.98,
-                                          end: 1,
-                                        ).animate(animation),
-                                        child: child,
-                                      ),
-                                    ),
-                                  );
-                                },
+                          const SizedBox(width: 6),
+                          _HeaderIconChip(
+                            palette: palette,
+                            icon: Icons.add_rounded,
+                            isAccent: true,
+                            onTap: () => _showCreateAlbumDialog(palette),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _FilterPill(
+                              label: 'All',
+                              selected: ctrl.albumFilter == AlbumFilter.all,
+                              palette: palette,
+                              onTap: () => ctrl.setAlbumFilter(AlbumFilter.all),
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          Expanded(
+                            child: _FilterPill(
+                              label: 'Photo albums',
+                              selected:
+                                  ctrl.albumFilter == AlbumFilter.photoAlbums,
+                              palette: palette,
+                              onTap: () =>
+                                  ctrl.setAlbumFilter(AlbumFilter.photoAlbums),
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          Expanded(
+                            child: _FilterPill(
+                              label: 'Video albums',
+                              selected:
+                                  ctrl.albumFilter == AlbumFilter.videoAlbums,
+                              palette: palette,
+                              onTap: () =>
+                                  ctrl.setAlbumFilter(AlbumFilter.videoAlbums),
+                            ),
+                          ),
+                        ],
+                      ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeOutCubic,
+                        child: ctrl.isSearching
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 12),
                                 child: Container(
                                   key: const ValueKey('album-search'),
                                   height: 44,
@@ -1392,166 +2425,398 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                     borderRadius: BorderRadius.circular(22),
                                     border: Border.all(color: palette.border),
                                   ),
-                                  child: TextField(
-                                    controller: _searchController,
-                                    focusNode: _searchFocusNode,
-                                    onChanged: ctrl.updateSearchQuery,
-                                    style: TextStyle(
-                                      color: palette.textPrimary,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                    decoration: InputDecoration(
-                                      hintText: 'Search folders, images, GIFs, videos...',
-                                      hintStyle: TextStyle(
-                                        color: palette.textSecondary,
+                                  child: _NoRevealOnScroll(
+                                    child: TextField(
+                                      key: const ValueKey(
+                                        'albums-search-field',
                                       ),
-                                      prefixIcon: Icon(
-                                        Icons.search_rounded,
-                                        color: palette.textSecondary,
-                                        size: 20,
+                                      controller: _searchController,
+                                      focusNode: _searchFocusNode,
+                                      textInputAction: TextInputAction.search,
+                                      autocorrect: false,
+                                      enableSuggestions: false,
+                                      onChanged: (value) =>
+                                          _onAlbumsSearchChanged(ctrl, value),
+                                      onSubmitted: (value) {
+                                        _searchDebounce?.cancel();
+                                        ctrl.updateSearchQuery(value);
+                                      },
+                                      style: TextStyle(
+                                        color: palette.textPrimary,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
                                       ),
-                                      suffixIcon:
-                                          _searchController.text.isNotEmpty
-                                          ? IconButton(
-                                              icon: Icon(
-                                                Icons.clear_rounded,
-                                                color: palette.textSecondary,
-                                                size: 18,
-                                              ),
-                                              onPressed: () {
-                                                _searchController.clear();
-                                                ctrl.updateSearchQuery('');
-                                              },
-                                            )
-                                          : null,
-                                      border: InputBorder.none,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                            vertical: 10,
-                                          ),
+                                      decoration: InputDecoration(
+                                        hintText: 'Search folders, images, GIFs, videos...',
+                                        hintStyle: TextStyle(
+                                          color: palette.textSecondary,
+                                        ),
+                                        prefixIcon: Icon(
+                                          Icons.search_rounded,
+                                          color: palette.textSecondary,
+                                          size: 20,
+                                        ),
+                                        suffixIcon:
+                                            ValueListenableBuilder<
+                                              TextEditingValue
+                                            >(
+                                              valueListenable:
+                                                  _searchController,
+                                              builder: (context, value, _) =>
+                                                  value.text.isNotEmpty
+                                                  ? IconButton(
+                                                      icon: Icon(
+                                                        Icons.clear_rounded,
+                                                        color: palette
+                                                            .textSecondary,
+                                                        size: 18,
+                                                      ),
+                                                      onPressed: () {
+                                                        _searchDebounce
+                                                            ?.cancel();
+                                                        _searchController
+                                                            .clear();
+                                                        ctrl.updateSearchQuery(
+                                                          '',
+                                                        );
+                                                      },
+                                                    )
+                                                  : const SizedBox.shrink(),
+                                            ),
+                                        border: InputBorder.none,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              vertical: 10,
+                                            ),
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                    if (ctrl.isSearching) ...[
-                      const SizedBox(height: 10),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final entry in const [
-                              (UniversalSearchType.all, 'All'),
-                              (UniversalSearchType.folders, 'Folders'),
-                              (UniversalSearchType.images, 'Images'),
-                              (UniversalSearchType.gifs, 'GIFs'),
-                              (UniversalSearchType.videos, 'Videos'),
-                            ]) ...[
-                              _FilterPill(
-                                label: entry.$2,
-                                selected: ctrl.searchType == entry.$1,
-                                palette: palette,
-                                onTap: () => ctrl.setSearchType(entry.$1),
-                              ),
-                              const SizedBox(width: 6),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      if (ctrl.isSearching) ...[
+                        const SizedBox(height: 10),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final entry in const [
+                                (UniversalSearchType.all, 'All'),
+                                (UniversalSearchType.folders, 'Folders'),
+                                (UniversalSearchType.images, 'Images'),
+                                (UniversalSearchType.gifs, 'GIFs'),
+                                (UniversalSearchType.videos, 'Videos'),
+                              ]) ...[
+                                _FilterPill(
+                                  label: entry.$2,
+                                  selected: ctrl.searchType == entry.$1,
+                                  palette: palette,
+                                  onTap: () => ctrl.setSearchType(entry.$1),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
-                    if (_isDraggingAlbum) ...[
-                      const SizedBox(height: 10),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.accentIconBg,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: palette.accent),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.folder_copy_outlined,
-                              size: 15,
-                              color: palette.accentSoftText,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              'Drop on center to group · Drop on edge to reorder',
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    if (ctrl.isLimitedAccess) ...[
-                      const SizedBox(height: 10),
-                      GestureDetector(
-                        onTap: ctrl.requestMoreLimitedPhotos,
-                        child: Container(
+                      ],
+                      if (_isDraggingAlbum) ...[
+                        const SizedBox(height: 10),
+                        Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
+                            horizontal: 12,
+                            vertical: 7,
                           ),
                           decoration: BoxDecoration(
                             color: palette.accentIconBg,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(color: palette.border),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: palette.accent),
                           ),
                           child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                Icons.photo_library_outlined,
-                                size: 16,
+                                Icons.folder_copy_outlined,
+                                size: 15,
                                 color: palette.accentSoftText,
                               ),
                               const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Limited media access · Tap to select more',
-                                  style: TextStyle(
-                                    color: palette.textPrimary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                              Text(
+                                'Drop on center to group · Drop on edge to reorder',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
                                 ),
-                              ),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 18,
-                                color: palette.textSecondary,
                               ),
                             ],
                           ),
                         ),
-                      ),
+                      ],
+                      if (ctrl.isLimitedAccess) ...[
+                        const SizedBox(height: 10),
+                        GestureDetector(
+                          onTap: ctrl.requestMoreLimitedPhotos,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: palette.accentIconBg,
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: palette.border),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.photo_library_outlined,
+                                  size: 16,
+                                  color: palette.accentSoftText,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Limited media access · Tap to select more',
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: palette.textSecondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 16),
                     ],
-                    const SizedBox(height: 16),
-                  ],
+                  ),
                 ),
               ),
-            ),
-            if (showUniversalMedia && searchResults != null) ...[
-              if (searchResults.albums.isEmpty &&
-                  searchResults.mediaItems.isEmpty)
+              if (showUniversalMedia && searchResults != null) ...[
+                if (searchResults.albums.isEmpty &&
+                    searchResults.mediaItems.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 90),
+                        child: Text(
+                          'No matching folders or media found',
+                          style: TextStyle(
+                            color: palette.textSecondary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                else ...[
+                  if (searchResults.albums.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text(
+                          'Folders (${searchResults.albums.length})',
+                          style: TextStyle(
+                            color: palette.accentSoftText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      sliver: SliverGrid(
+                        delegate: SliverChildBuilderDelegate((context, index) {
+                          final album = searchResults.albums[index];
+                          return _AlbumGridTile(
+                            key: ValueKey('album_search_${album.id}'),
+                            album: album,
+                            columns: ctrl.albumGridColumns,
+                            onTap: () => _openAlbum(album),
+                          );
+                        }, childCount: searchResults.albums.length),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: ctrl.albumGridColumns,
+                          crossAxisSpacing: 8,
+                          mainAxisSpacing: 8,
+                          childAspectRatio: 1.0,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (searchResults.mediaItems.isNotEmpty) ...[
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Text(
+                          'Media (${searchResults.mediaItems.length}${searchResults.mediaTruncated ? '+' : ''})',
+                          style: TextStyle(
+                            color: palette.accentSoftText,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+                      sliver: SliverGrid(
+                        delegate: SliverChildBuilderDelegate((context, index) {
+                          final item = searchResults.mediaItems[index];
+                          return GestureDetector(
+                            onTap: () => _openMediaViewer(
+                              searchResults.mediaItems,
+                              index,
+                              'Search Results',
+                            ),
+                            child: MediaArtworkTile(
+                              item: item,
+                              borderRadius: 10,
+                              showBadges: ctrl.settings.showMediaBadges,
+                              thumbnailSize: 128,
+                            ),
+                          );
+                        }, childCount: searchResults.mediaItems.length),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 4,
+                              crossAxisSpacing: 4,
+                              mainAxisSpacing: 4,
+                            ),
+                      ),
+                    ),
+                  ] else
+                    const SliverToBoxAdapter(child: SizedBox(height: 100)),
+                ],
+              ] else if (ctrl.loadStatus == MediaLoadStatus.loading &&
+                  albums.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: SolariumExpressiveLoader(
+                      color: palette.accentSoftText,
+                      size: 46,
+                    ),
+                  ),
+                )
+              else if (ctrl.loadStatus == MediaLoadStatus.permissionDenied)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 0, 28, 96),
+                      child: Container(
+                        padding: const EdgeInsets.all(22),
+                        decoration: BoxDecoration(
+                          color: palette.card,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: palette.border),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: palette.accentIconBg,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Icon(
+                                Icons.photo_library_outlined,
+                                color: palette.accentSoftText,
+                                size: 26,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              'Media access required',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Allow Solarium Gallery to access your device photos, videos, and albums.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: palette.accentPill,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                  ),
+                                  onPressed: () => ctrl.loadDeviceMedia(
+                                    forcePermissionPrompt: true,
+                                  ),
+                                  child: const Text(
+                                    'Grant access',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                OutlinedButton(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: palette.textPrimary,
+                                    side: BorderSide(color: palette.border),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                  ),
+                                  onPressed: ctrl.openPermissionSettings,
+                                  child: const Text(
+                                    'Settings',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else if (albums.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: Center(
                     child: Padding(
                       padding: const EdgeInsets.only(bottom: 90),
                       child: Text(
-                        'No matching folders or media found',
+                        ctrl.loadError != null
+                            ? 'Unable to load device media'
+                            : 'No albums found on this device',
                         style: TextStyle(
                           color: palette.textSecondary,
                           fontWeight: FontWeight.w600,
@@ -1560,200 +2825,423 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                     ),
                   ),
                 )
-              else ...[
-                if (searchResults.albums.isNotEmpty) ...[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text(
-                        'Folders (${searchResults.albums.length})',
-                        style: TextStyle(
-                          color: palette.accentSoftText,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    sliver: SliverGrid(
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final album = searchResults.albums[index];
-                        return _AlbumGridTile(
-                          album: album,
-                          columns: ctrl.albumGridColumns,
-                          onTap: () => _openAlbum(album),
-                        );
-                      }, childCount: searchResults.albums.length),
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: ctrl.albumGridColumns,
-                        crossAxisSpacing: 8,
-                        mainAxisSpacing: 8,
-                        childAspectRatio: 1.0,
-                      ),
-                    ),
-                  ),
-                ],
-                if (searchResults.mediaItems.isNotEmpty) ...[
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                      child: Text(
-                        'Media (${searchResults.mediaItems.length})',
-                        style: TextStyle(
-                          color: palette.accentSoftText,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
-                    sliver: SliverGrid(
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final item = searchResults.mediaItems[index];
-                        return GestureDetector(
-                          onTap: () => _openMediaViewer(
-                            searchResults.mediaItems,
-                            index,
-                            'Search Results',
-                          ),
-                          child: MediaArtworkTile(
-                            item: item,
-                            borderRadius: 10,
-                            showBadges: ctrl.settings.showMediaBadges,
-                            thumbnailSize: 200,
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+                  sliver: SliverGrid(
+                    key: _albumsGridKey,
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        final album = albums[index];
+                        return KeyedSubtree(
+                          key: ValueKey(album.id),
+                          child: _DraggableAlbumGridTile(
+                            album: album,
+                            columns: ctrl.albumGridColumns,
+                            palette: palette,
+                            selected: _selectedAlbumIds.contains(
+                              _albumSelectionKey(album),
+                            ),
+                            onTap: () => _openAlbum(album),
+                            onLongPress: () => _toggleAlbumSelection(album),
+                            onDragStarted: () {
+                              HapticFeedback.lightImpact();
+                              setState(() => _isDraggingAlbum = true);
+                            },
+                            onDragEnded: () {
+                              if (mounted) {
+                                setState(() => _isDraggingAlbum = false);
+                              }
+                            },
+                            onReorderOnto: (draggedId) {
+                              HapticFeedback.lightImpact();
+                              ctrl.reorderAlbumById(draggedId, album.id);
+                            },
+                            onGroupOnto: (draggedId) {
+                              HapticFeedback.mediumImpact();
+                              ctrl.groupAlbums(draggedId, album.id);
+                              showSolariumToast(
+                                context,
+                                album.isGroup
+                                    ? 'Added to ${album.title}'
+                                    : 'Created "${album.title} Group"',
+                              );
+                            },
                           ),
                         );
-                      }, childCount: searchResults.mediaItems.length),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 4,
-                            crossAxisSpacing: 4,
-                            mainAxisSpacing: 4,
-                          ),
+                      },
+                      childCount: albums.length,
+                      addAutomaticKeepAlives: true,
                     ),
-                  ),
-                ] else
-                  const SliverToBoxAdapter(child: SizedBox(height: 100)),
-              ],
-            ] else if (ctrl.loadStatus == MediaLoadStatus.loading &&
-                albums.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: CircularProgressIndicator(
-                    color: palette.accentSoftText,
-                    strokeWidth: 2.8,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: ctrl.albumGridColumns,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      childAspectRatio: 1.0,
+                    ),
                   ),
                 ),
-              )
-            else if (ctrl.loadStatus == MediaLoadStatus.permissionDenied)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 0, 28, 96),
-                    child: Container(
-                      padding: const EdgeInsets.all(22),
-                      decoration: BoxDecoration(
-                        color: palette.card,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: palette.border),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              color: palette.accentIconBg,
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                            child: Icon(
-                              Icons.photo_library_outlined,
-                              color: palette.accentSoftText,
-                              size: 26,
-                            ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _onTrashPointerDown(PointerDownEvent event) {
+    _trashPinchPointers[event.pointer] = event.position;
+    if (_trashPinchPointers.length == 1 &&
+        _trashSelectionMode &&
+        widget.controller.settings.omnidirectionalSelection &&
+        !_isTrashDragSelecting) {
+      final idx = hitTestSliverGridIndex(
+        scrollViewKey: _trashScrollViewKey,
+        sliverGridKey: _trashGridKey,
+        scrollController: _trashScrollController,
+        globalPosition: event.position,
+        crossAxisCount: _trashGridColumns,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+        childAspectRatio: 1.0,
+        itemCount: _latestTrashItems.length,
+        horizontalPadding: 14,
+      );
+      if (idx != null) {
+        _pendingTrashOmnidirPos = event.position;
+        _pendingTrashOmnidirIdx = idx;
+      }
+    } else if (_trashPinchPointers.length >= 2) {
+      _pendingTrashOmnidirPos = null;
+      _pendingTrashOmnidirIdx = null;
+    }
+    if (_trashPinchPointers.length == 2) {
+      final pts = _trashPinchPointers.values.toList();
+      _trashPinchStartDistance = (pts[0] - pts[1]).distance;
+      _trashPinchLastFocalPoint = Offset(
+        (pts[0].dx + pts[1].dx) / 2,
+        (pts[0].dy + pts[1].dy) / 2,
+      );
+      _trashPinchBaseColumns = _trashGridColumns;
+      if (!_isTrashPinching) setState(() => _isTrashPinching = true);
+    }
+  }
+
+  void _onTrashPointerMove(PointerMoveEvent event) {
+    if (!_trashPinchPointers.containsKey(event.pointer)) return;
+    _trashPinchPointers[event.pointer] = event.position;
+    if (_trashPinchPointers.length == 1 &&
+        !_isTrashDragSelecting &&
+        _pendingTrashOmnidirPos != null &&
+        _pendingTrashOmnidirIdx != null &&
+        _trashSelectionMode &&
+        widget.controller.settings.omnidirectionalSelection) {
+      if ((event.position - _pendingTrashOmnidirPos!).distance > 8) {
+        final anchorIdx = _pendingTrashOmnidirIdx!;
+        _pendingTrashOmnidirPos = null;
+        _pendingTrashOmnidirIdx = null;
+        if (anchorIdx >= 0 && anchorIdx < _latestTrashItems.length) {
+          final item = _latestTrashItems[anchorIdx];
+          final shouldSelect = !_trashSelectedIds.contains(item.id);
+          HapticFeedback.lightImpact();
+          setState(() {
+            _suppressNextTrashTap = true;
+            _isTrashDragSelecting = true;
+            _trashDragSelectValue = shouldSelect;
+            _trashDragAnchorIndex = anchorIdx;
+            _trashLastHoveredIndex = anchorIdx;
+            _trashPreDragSelected = Set<String>.from(_trashSelectedIds);
+            _trashDragTouchedIds
+              ..clear()
+              ..add(item.id);
+            if (shouldSelect) {
+              _trashSelectedIds.add(item.id);
+            } else {
+              _trashSelectedIds.remove(item.id);
+            }
+          });
+          _trashDragGlobalPos = event.position;
+          _updateTrashDragSelection(
+            _latestTrashItems,
+            event.position,
+            omnidirectionalTrail: true,
+          );
+          _updateTrashAutoScroll(_latestTrashItems, event.position);
+        }
+        return;
+      }
+    }
+    if (_trashPinchPointers.length == 1 && _isTrashDragSelecting) {
+      _trashDragGlobalPos = event.position;
+      _updateTrashDragSelection(
+        _latestTrashItems,
+        event.position,
+        omnidirectionalTrail:
+            widget.controller.settings.omnidirectionalSelection,
+      );
+      _updateTrashAutoScroll(_latestTrashItems, event.position);
+      return;
+    }
+    if (_trashPinchPointers.length < 2 || _trashPinchStartDistance == null) {
+      return;
+    }
+    final pts = _trashPinchPointers.values.toList();
+    final distance = (pts[0] - pts[1]).distance;
+    if (distance <= 0 || _trashPinchStartDistance! <= 0) return;
+    final focal = Offset(
+      (pts[0].dx + pts[1].dx) / 2,
+      (pts[0].dy + pts[1].dy) / 2,
+    );
+    final lastFocal = _trashPinchLastFocalPoint;
+    if (lastFocal != null && _trashScrollController.hasClients) {
+      final nextOffset =
+          (_trashScrollController.offset - (focal.dy - lastFocal.dy)).clamp(
+            0.0,
+            _trashScrollController.position.maxScrollExtent,
+          );
+      if (nextOffset != _trashScrollController.offset) {
+        _trashScrollController.jumpTo(nextOffset);
+      }
+    }
+    _trashPinchLastFocalPoint = focal;
+    final scale = distance / _trashPinchStartDistance!;
+    final next = (_trashPinchBaseColumns / scale).round().clamp(2, 10);
+    if (next != _trashGridColumns) {
+      HapticFeedback.selectionClick();
+      setState(() => _trashGridColumns = next);
+    }
+  }
+
+  void _onTrashPointerUp(PointerEvent event) {
+    _trashPinchPointers.remove(event.pointer);
+    _pendingTrashOmnidirPos = null;
+    _pendingTrashOmnidirIdx = null;
+    if (_trashPinchPointers.isEmpty && _isTrashDragSelecting) {
+      _onTrashLongPressEnd();
+    }
+    if (_trashPinchPointers.isEmpty && _suppressNextTrashTap) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _suppressNextTrashTap = false;
+      });
+    }
+    if (_trashPinchPointers.length == 2) {
+      final pts = _trashPinchPointers.values.toList();
+      _trashPinchStartDistance = (pts[0] - pts[1]).distance;
+      _trashPinchLastFocalPoint = Offset(
+        (pts[0].dx + pts[1].dx) / 2,
+        (pts[0].dy + pts[1].dy) / 2,
+      );
+      _trashPinchBaseColumns = _trashGridColumns;
+    } else if (_trashPinchPointers.length < 2) {
+      _trashPinchStartDistance = null;
+      _trashPinchLastFocalPoint = null;
+      if (_isTrashPinching) setState(() => _isTrashPinching = false);
+    }
+  }
+
+  Widget _buildTrashBody(GalleryController ctrl, SolariumPalette palette) {
+    final items = ctrl.trashItems;
+    _latestTrashItems = items;
+    final allSelected =
+        items.isNotEmpty && _trashSelectedIds.length == items.length;
+
+    return Listener(
+      onPointerDown: _onTrashPointerDown,
+      onPointerMove: _onTrashPointerMove,
+      onPointerUp: _onTrashPointerUp,
+      onPointerCancel: _onTrashPointerUp,
+      child: GestureDetector(
+        onLongPressStart: (d) =>
+            _onTrashLongPressStart(items, d.globalPosition),
+        onLongPressMoveUpdate: (d) =>
+            _onTrashLongPressMove(items, d.globalPosition),
+        onLongPressEnd: (_) => _onTrashLongPressEnd(),
+        onLongPressCancel: _onTrashLongPressEnd,
+        child: CustomScrollView(
+          key: _trashScrollViewKey,
+          controller: _trashScrollController,
+          physics:
+              (_isTrashPinching ||
+                  _isTrashDragSelecting ||
+                  (_trashSelectionMode &&
+                      ctrl.settings.omnidirectionalSelection))
+              ? const NeverScrollableScrollPhysics()
+              : const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+          cacheExtent: 1200,
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                child: Row(
+                  children: [
+                    Material(
+                      color: palette.elevated,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () {
+                          if (_trashSelectionMode) {
+                            _exitTrashSelection();
+                          } else {
+                            ctrl.setActiveTab(MainNavTab.albums);
+                          }
+                        },
+                        child: SizedBox(
+                          width: 40,
+                          height: 40,
+                          child: Icon(
+                            Icons.arrow_back_rounded,
+                            color: palette.textPrimary,
+                            size: 20,
                           ),
-                          const SizedBox(height: 14),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                           Text(
-                            'Media access required',
-                            textAlign: TextAlign.center,
+                            'Trash',
                             style: TextStyle(
                               color: palette.textPrimary,
-                              fontSize: 17,
+                              fontSize: 19,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const SizedBox(height: 6),
                           Text(
-                            'Allow Solarium Gallery to access your device photos, videos, and albums.',
-                            textAlign: TextAlign.center,
+                            items.isEmpty
+                                ? (ctrl.settings.trashAutoDelete ==
+                                          TrashAutoDeleteOption.off
+                                      ? 'Auto-deletes manually'
+                                      : 'Auto-deletes after ${ctrl.settings.trashAutoDelete.name.replaceAll('days', '')} days')
+                                : '${items.length} items · Hold & drag to select',
                             style: TextStyle(
                               color: palette.textSecondary,
-                              fontSize: 12.5,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w600,
-                              height: 1.4,
                             ),
-                          ),
-                          const SizedBox(height: 18),
-                          Wrap(
-                            alignment: WrapAlignment.center,
-                            spacing: 10,
-                            runSpacing: 10,
-                            children: [
-                              FilledButton(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: palette.accentPill,
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                ),
-                                onPressed: () => ctrl.loadDeviceMedia(
-                                  forcePermissionPrompt: true,
-                                ),
-                                child: const Text(
-                                  'Grant access',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                              OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: palette.textPrimary,
-                                  side: BorderSide(color: palette.border),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                ),
-                                onPressed: ctrl.openPermissionSettings,
-                                child: const Text(
-                                  'Settings',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
                           ),
                         ],
                       ),
                     ),
-                  ),
+                    if (items.isNotEmpty)
+                      PopupMenuButton<String>(
+                        color: palette.elevated,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          side: BorderSide(color: palette.border),
+                        ),
+                        onSelected: (value) async {
+                          if (value == 'select_all') {
+                            setState(() {
+                              _trashSelectionMode = true;
+                              _trashSelectedIds
+                                ..clear()
+                                ..addAll(items.map((m) => m.id));
+                            });
+                          } else if (value == 'deselect') {
+                            _exitTrashSelection();
+                          } else if (value == 'restore_all') {
+                            await ctrl.restoreTrashItems(
+                              items.map((m) => m.id).toSet(),
+                            );
+                            _exitTrashSelection();
+                            if (mounted) {
+                              showSolariumToast(context, 'Restored all items');
+                            }
+                          } else if (value == 'empty') {
+                            final confirmed = await _confirmPermanentTrashDelete(
+                              palette,
+                              title: 'Empty Trash permanently?',
+                              message:
+                                  'All ${items.length} items in Trash will be permanently deleted and cannot be recovered.',
+                            );
+                            if (!confirmed || !mounted) return;
+                            final ok = await ctrl.emptyTrash();
+                            _exitTrashSelection();
+                            if (mounted) {
+                              showSolariumToast(
+                                context,
+                                ok
+                                    ? 'Trash emptied permanently'
+                                    : 'Could not empty Trash',
+                              );
+                            }
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (!allSelected)
+                            PopupMenuItem(
+                              value: 'select_all',
+                              child: Text(
+                                'Select all',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          if (_trashSelectedIds.isNotEmpty)
+                            PopupMenuItem(
+                              value: 'deselect',
+                              child: Text(
+                                'Deselect',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          PopupMenuItem(
+                            value: 'restore_all',
+                            child: Text(
+                              'Restore all',
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'empty',
+                            child: Text(
+                              'Delete all permanently',
+                              style: TextStyle(
+                                color: Color(0xFFFF8A80),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                        child: Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            color: palette.elevated,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.more_vert_rounded,
+                            color: palette.textPrimary,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              )
-            else if (albums.isEmpty)
+              ),
+            ),
+            if (items.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
                   child: Padding(
-                    padding: const EdgeInsets.only(bottom: 90),
+                    padding: const EdgeInsets.only(bottom: 100),
                     child: Text(
-                      ctrl.loadError != null
-                          ? 'Unable to load device media'
-                          : 'No albums found on this device',
+                      'Trash is empty',
                       style: TextStyle(
                         color: palette.textSecondary,
                         fontWeight: FontWeight.w600,
@@ -1764,305 +3252,62 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 150),
                 sliver: SliverGrid(
+                  key: _trashGridKey,
                   delegate: SliverChildBuilderDelegate((context, index) {
-                    final album = albums[index];
-                    return _DraggableAlbumGridTile(
-                      album: album,
-                      columns: ctrl.albumGridColumns,
-                      palette: palette,
-                      selected: _selectedAlbumIds.contains(
-                        _albumSelectionKey(album),
-                      ),
-                      onTap: () => _openAlbum(album),
-                      onLongPress: () => _toggleAlbumSelection(album),
-                      onDragStarted: () {
-                        HapticFeedback.lightImpact();
-                        setState(() => _isDraggingAlbum = true);
-                      },
-                      onDragEnded: () {
-                        if (mounted) {
-                          setState(() => _isDraggingAlbum = false);
+                    final item = items[index];
+                    final isSelected = _trashSelectedIds.contains(item.id);
+                    return GestureDetector(
+                      onTap: () {
+                        if (_suppressNextTrashTap) {
+                          _suppressNextTrashTap = false;
+                          return;
+                        }
+                        if (_trashSelectionMode) {
+                          HapticFeedback.lightImpact();
+                          setState(() {
+                            if (isSelected) {
+                              _trashSelectedIds.remove(item.id);
+                            } else {
+                              _trashSelectedIds.add(item.id);
+                            }
+                          });
+                        } else {
+                          _openMediaViewer(items, index, 'Trash');
                         }
                       },
-                      onReorderOnto: (draggedId) {
-                        HapticFeedback.lightImpact();
-                        ctrl.reorderAlbumById(draggedId, album.id);
-                      },
-                      onGroupOnto: (draggedId) {
-                        HapticFeedback.mediumImpact();
-                        ctrl.groupAlbums(draggedId, album.id);
-                        showSolariumToast(
-                          context,
-                          album.isGroup
-                              ? 'Added to ${album.title}'
-                              : 'Created "${album.title} Group"',
-                        );
-                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            MediaArtworkTile(
+                              item: item,
+                              showBadges: ctrl.settings.showMediaBadges,
+                              thumbnailSize: 180,
+                            ),
+                            if (_trashSelectionMode)
+                              IgnorePointer(
+                                child: SelectionTileOverlay(
+                                  isSelected: isSelected,
+                                  palette: palette,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                     );
-                  }, childCount: albums.length),
+                  }, childCount: items.length),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: ctrl.albumGridColumns,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    childAspectRatio: 1.0,
+                    crossAxisCount: _trashGridColumns,
+                    crossAxisSpacing: 4,
+                    mainAxisSpacing: 4,
                   ),
                 ),
               ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildTrashBody(GalleryController ctrl, SolariumPalette palette) {
-    final items = ctrl.trashItems;
-    final allSelected =
-        items.isNotEmpty && _trashSelectedIds.length == items.length;
-
-    return GestureDetector(
-      onLongPressStart: (d) => _onTrashLongPressStart(items, d.globalPosition),
-      onLongPressMoveUpdate: (d) =>
-          _onTrashLongPressMove(items, d.globalPosition),
-      onLongPressEnd: (_) => _onTrashLongPressEnd(),
-      onLongPressCancel: _onTrashLongPressEnd,
-      child: CustomScrollView(
-        key: _trashScrollViewKey,
-        controller: _trashScrollController,
-        cacheExtent: 1200,
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-              child: Row(
-                children: [
-                  Material(
-                    color: palette.elevated,
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () {
-                        if (_trashSelectionMode) {
-                          _exitTrashSelection();
-                        } else {
-                          ctrl.setActiveTab(MainNavTab.albums);
-                        }
-                      },
-                      child: SizedBox(
-                        width: 40,
-                        height: 40,
-                        child: Icon(
-                          Icons.arrow_back_rounded,
-                          color: palette.textPrimary,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Trash',
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          items.isEmpty
-                              ? (ctrl.settings.trashAutoDelete ==
-                                        TrashAutoDeleteOption.off
-                                    ? 'Auto-deletes manually'
-                                    : 'Auto-deletes after ${ctrl.settings.trashAutoDelete.name.replaceAll('days', '')} days')
-                              : '${items.length} items · Hold & drag to select',
-                          style: TextStyle(
-                            color: palette.textSecondary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (items.isNotEmpty)
-                    PopupMenuButton<String>(
-                      color: palette.elevated,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                        side: BorderSide(color: palette.border),
-                      ),
-                      onSelected: (value) async {
-                        if (value == 'select_all') {
-                          setState(() {
-                            _trashSelectionMode = true;
-                            _trashSelectedIds
-                              ..clear()
-                              ..addAll(items.map((m) => m.id));
-                          });
-                        } else if (value == 'deselect') {
-                          _exitTrashSelection();
-                        } else if (value == 'restore_all') {
-                          await ctrl.restoreTrashItems(
-                            items.map((m) => m.id).toSet(),
-                          );
-                          _exitTrashSelection();
-                          if (mounted) {
-                            showSolariumToast(context, 'Restored all items');
-                          }
-                        } else if (value == 'empty') {
-                          final confirmed = await showSolariumDeleteConfirmation(
-                            context: context,
-                            palette: palette,
-                            title: 'Delete all permanently?',
-                            message:
-                                'Permanently remove all ${items.length} items in Trash? This cannot be undone.',
-                            confirmLabel: 'Delete all permanently',
-                          );
-                          if (!confirmed) return;
-                          final ok = await ctrl.emptyTrash();
-                          _exitTrashSelection();
-                          if (mounted) {
-                            showSolariumToast(
-                              context,
-                              ok
-                                  ? 'Trash emptied permanently'
-                                  : 'Storage permission is required to delete',
-                            );
-                          }
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        if (!allSelected)
-                          PopupMenuItem(
-                            value: 'select_all',
-                            child: Text(
-                              'Select all',
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        if (_trashSelectedIds.isNotEmpty)
-                          PopupMenuItem(
-                            value: 'deselect',
-                            child: Text(
-                              'Deselect',
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        PopupMenuItem(
-                          value: 'restore_all',
-                          child: Text(
-                            'Restore all',
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        const PopupMenuItem(
-                          value: 'empty',
-                          child: Text(
-                            'Delete all permanently',
-                            style: TextStyle(
-                              color: Color(0xFFFF8A80),
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                      child: Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: palette.elevated,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          Icons.more_vert_rounded,
-                          color: palette.textPrimary,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          if (items.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 100),
-                  child: Text(
-                    'Trash is empty',
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            )
-          else
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 150),
-              sliver: SliverGrid(
-                key: _trashGridKey,
-                delegate: SliverChildBuilderDelegate((context, index) {
-                  final item = items[index];
-                  final isSelected = _trashSelectedIds.contains(item.id);
-                  return GestureDetector(
-                    onTap: () {
-                      HapticFeedback.lightImpact();
-                      setState(() {
-                        _trashSelectionMode = true;
-                        if (isSelected) {
-                          _trashSelectedIds.remove(item.id);
-                        } else {
-                          _trashSelectedIds.add(item.id);
-                        }
-                      });
-                    },
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          MediaArtworkTile(
-                            item: item,
-                            showBadges: ctrl.settings.showMediaBadges,
-                            thumbnailSize: 180,
-                          ),
-                          IgnorePointer(
-                            child: SelectionTileOverlay(
-                              isSelected: isSelected,
-                              palette: palette,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }, childCount: items.length),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 5,
-                  crossAxisSpacing: 4,
-                  mainAxisSpacing: 4,
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -2107,28 +3352,273 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       ),
                     ),
                   )
-                : GridView.builder(
-                    cacheExtent: 1200,
-                    addAutomaticKeepAlives: true,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
+                : Listener(
+                    onPointerDown: (e) {
+                      _favPointers[e.pointer] = e.position;
+                      _latestFavItems = favs;
+                      if (_favPointers.length == 1 &&
+                          _favSelectionMode &&
+                          ctrl.settings.omnidirectionalSelection &&
+                          !_isFavDragSelecting) {
+                        final idx = hitTestSliverGridIndex(
+                          scrollViewKey: _favScrollViewKey,
+                          sliverGridKey: _favGridKey,
+                          scrollController: _favScrollController,
+                          globalPosition: e.position,
+                          crossAxisCount: _favGridColumns,
                           crossAxisSpacing: 4,
                           mainAxisSpacing: 4,
-                        ),
-                    itemCount: favs.length,
-                    itemBuilder: (context, index) {
-                      final item = favs[index];
-                      return GestureDetector(
-                        onTap: () =>
-                            _openMediaViewer(favs, index, 'Favourites'),
-                        child: MediaArtworkTile(
-                          item: item,
-                          borderRadius: 10,
-                          showBadges: ctrl.settings.showMediaBadges,
-                        ),
-                      );
+                          childAspectRatio: 1.0,
+                          itemCount: _latestFavItems.length,
+                        );
+                        if (idx != null) {
+                          _pendingFavOmnidirPos = e.position;
+                          _pendingFavOmnidirIdx = idx;
+                        }
+                      } else if (_favPointers.length >= 2) {
+                        _pendingFavOmnidirPos = null;
+                        _pendingFavOmnidirIdx = null;
+                      }
+                      if (_favPointers.length == 2) {
+                        final pts = _favPointers.values.toList();
+                        _favPinchStartDist = (pts[0] - pts[1]).distance;
+                        _favPinchLastFocalPoint = Offset(
+                          (pts[0].dx + pts[1].dx) / 2,
+                          (pts[0].dy + pts[1].dy) / 2,
+                        );
+                        _favPinchBaseColumns = _favGridColumns;
+                        if (!_isFavPinching) {
+                          setState(() => _isFavPinching = true);
+                        }
+                      }
                     },
+                    onPointerMove: (e) {
+                      if (!_favPointers.containsKey(e.pointer)) return;
+                      _favPointers[e.pointer] = e.position;
+                      if (_favPointers.length == 1 &&
+                          !_isFavDragSelecting &&
+                          _pendingFavOmnidirPos != null &&
+                          _pendingFavOmnidirIdx != null &&
+                          _favSelectionMode &&
+                          ctrl.settings.omnidirectionalSelection) {
+                        if ((e.position - _pendingFavOmnidirPos!).distance >
+                            8) {
+                          final anchorIdx = _pendingFavOmnidirIdx!;
+                          _pendingFavOmnidirPos = null;
+                          _pendingFavOmnidirIdx = null;
+                          if (anchorIdx >= 0 &&
+                              anchorIdx < _latestFavItems.length) {
+                            final item = _latestFavItems[anchorIdx];
+                            final shouldSelect = !_favSelectedIds.contains(
+                              item.id,
+                            );
+                            HapticFeedback.lightImpact();
+                            setState(() {
+                              _suppressNextFavTap = true;
+                              _isFavDragSelecting = true;
+                              _favDragSelectValue = shouldSelect;
+                              _favDragAnchorIndex = anchorIdx;
+                              _favLastHoveredIndex = anchorIdx;
+                              _favPreDragSelected = Set<String>.from(
+                                _favSelectedIds,
+                              );
+                              _favDragTouchedIds
+                                ..clear()
+                                ..add(item.id);
+                              if (shouldSelect) {
+                                _favSelectedIds.add(item.id);
+                              } else {
+                                _favSelectedIds.remove(item.id);
+                              }
+                            });
+                            _updateFavDragSelection(
+                              _latestFavItems,
+                              e.position,
+                              omnidirectionalTrail: true,
+                            );
+                          }
+                          return;
+                        }
+                      }
+                      if (_favPointers.length == 1 && _isFavDragSelecting) {
+                        _updateFavDragSelection(
+                          _latestFavItems,
+                          e.position,
+                          omnidirectionalTrail:
+                              ctrl.settings.omnidirectionalSelection,
+                        );
+                        return;
+                      }
+                      if (_favPointers.length == 2 &&
+                          _favPinchStartDist != null &&
+                          _favPinchStartDist! > 0) {
+                        final pts = _favPointers.values.toList();
+                        final distance = (pts[0] - pts[1]).distance;
+                        if (distance <= 0) return;
+                        final focal = Offset(
+                          (pts[0].dx + pts[1].dx) / 2,
+                          (pts[0].dy + pts[1].dy) / 2,
+                        );
+                        final lastFocal = _favPinchLastFocalPoint;
+                        if (lastFocal != null &&
+                            _favScrollController.hasClients) {
+                          final nextOffset =
+                              (_favScrollController.offset -
+                                      (focal.dy - lastFocal.dy))
+                                  .clamp(
+                                    0.0,
+                                    _favScrollController
+                                        .position
+                                        .maxScrollExtent,
+                                  );
+                          if (nextOffset != _favScrollController.offset) {
+                            _favScrollController.jumpTo(nextOffset);
+                          }
+                        }
+                        _favPinchLastFocalPoint = focal;
+                        final scale = distance / _favPinchStartDist!;
+                        final next = (_favPinchBaseColumns / scale)
+                            .round()
+                            .clamp(2, 10);
+                        if (next != _favGridColumns) {
+                          HapticFeedback.selectionClick();
+                          setState(() => _favGridColumns = next);
+                        }
+                      }
+                    },
+                    onPointerUp: (e) {
+                      _favPointers.remove(e.pointer);
+                      _pendingFavOmnidirPos = null;
+                      _pendingFavOmnidirIdx = null;
+                      if (_favPointers.isEmpty && _isFavDragSelecting) {
+                        _onFavLongPressEnd();
+                      }
+                      if (_favPointers.isEmpty && _suppressNextFavTap) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _suppressNextFavTap = false;
+                        });
+                      }
+                      if (_favPointers.length == 2) {
+                        final pts = _favPointers.values.toList();
+                        _favPinchStartDist = (pts[0] - pts[1]).distance;
+                        _favPinchLastFocalPoint = Offset(
+                          (pts[0].dx + pts[1].dx) / 2,
+                          (pts[0].dy + pts[1].dy) / 2,
+                        );
+                        _favPinchBaseColumns = _favGridColumns;
+                      } else if (_favPointers.length < 2) {
+                        _favPinchStartDist = null;
+                        _favPinchLastFocalPoint = null;
+                        if (_isFavPinching) {
+                          setState(() => _isFavPinching = false);
+                        }
+                      }
+                    },
+                    onPointerCancel: (e) {
+                      _favPointers.remove(e.pointer);
+                      _pendingFavOmnidirPos = null;
+                      _pendingFavOmnidirIdx = null;
+                      if (_favPointers.isEmpty && _isFavDragSelecting) {
+                        _onFavLongPressEnd();
+                      }
+                      if (_favPointers.isEmpty && _suppressNextFavTap) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          _suppressNextFavTap = false;
+                        });
+                      }
+                      if (_favPointers.length < 2) {
+                        _favPinchStartDist = null;
+                        _favPinchLastFocalPoint = null;
+                        if (_isFavPinching) {
+                          setState(() => _isFavPinching = false);
+                        }
+                      }
+                    },
+                    child: GestureDetector(
+                      onLongPressStart: (d) =>
+                          _onFavLongPressStart(favs, d.globalPosition),
+                      onLongPressMoveUpdate: (d) =>
+                          _onFavLongPressMove(favs, d.globalPosition),
+                      onLongPressEnd: (_) => _onFavLongPressEnd(),
+                      onLongPressCancel: _onFavLongPressEnd,
+                      child: CustomScrollView(
+                        key: _favScrollViewKey,
+                        controller: _favScrollController,
+                        physics:
+                            (_isFavPinching ||
+                                _isFavDragSelecting ||
+                                (_favSelectionMode &&
+                                    ctrl.settings.omnidirectionalSelection))
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(
+                                parent: AlwaysScrollableScrollPhysics(),
+                              ),
+                        cacheExtent: 600,
+                        slivers: [
+                          SliverGrid(
+                            key: _favGridKey,
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) {
+                                final item = favs[index];
+                                final isSelected = _favSelectedIds.contains(
+                                  item.id,
+                                );
+                                return GestureDetector(
+                                  onTap: () {
+                                    if (_suppressNextFavTap) {
+                                      _suppressNextFavTap = false;
+                                      return;
+                                    }
+                                    if (_favSelectionMode) {
+                                      HapticFeedback.lightImpact();
+                                      setState(() {
+                                        if (isSelected) {
+                                          _favSelectedIds.remove(item.id);
+                                        } else {
+                                          _favSelectedIds.add(item.id);
+                                        }
+                                      });
+                                    } else {
+                                      _openMediaViewer(
+                                        favs,
+                                        index,
+                                        'Favourites',
+                                      );
+                                    }
+                                  },
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      MediaArtworkTile(
+                                        item: item,
+                                        borderRadius: 10,
+                                        showBadges:
+                                            ctrl.settings.showMediaBadges,
+                                      ),
+                                      if (_favSelectionMode)
+                                        IgnorePointer(
+                                          child: SelectionTileOverlay(
+                                            isSelected: isSelected,
+                                            palette: palette,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                              childCount: favs.length,
+                              addAutomaticKeepAlives: true,
+                            ),
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: _favGridColumns,
+                                  crossAxisSpacing: 4,
+                                  mainAxisSpacing: 4,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
           ),
         ],
@@ -2196,7 +3686,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                     ),
                   )
                 : GridView.builder(
-                    cacheExtent: 1200,
+                    cacheExtent: 600,
                     addAutomaticKeepAlives: true,
                     gridDelegate:
                         const SliverGridDelegateWithFixedCrossAxisCount(
@@ -2251,147 +3741,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   Widget _buildHighlightsBody(GalleryController ctrl, SolariumPalette palette) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            palette.background,
-            palette.accentPill.withValues(alpha: .24),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-      ),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _WrappedBackdropPainter(palette.border),
-            ),
-          ),
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 42, 24, 118),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.auto_awesome_rounded,
-                    color: palette.accentSoftText,
-                    size: 34,
-                  ),
-                  const Spacer(),
-                  Text(
-                    'Solarium Wrapped',
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontSize: 42,
-                      height: .95,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Your photos, videos and moments — the year in review.',
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 17,
-                      height: 1.25,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: () => Navigator.of(context).push(
-                        PageRouteBuilder<void>(
-                          opaque: true,
-                          pageBuilder: (_, _, _) =>
-                              SolariumWrappedScreen(controller: ctrl),
-                        ),
-                      ),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: palette.accentPill,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 17),
-                      ),
-                      child: const Text(
-                        'Start Recap',
-                        style: TextStyle(fontWeight: FontWeight.w900),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Center(
-                    child: TextButton(
-                      onPressed: () => _showWrappedPrivacyFilters(palette),
-                      child: Text(
-                        'Hide people, places or dates',
-                        style: TextStyle(
-                          color: palette.textSecondary,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showWrappedPrivacyFilters(SolariumPalette palette) {
-    var hidePeople = false;
-    var hidePlaces = false;
-    var hideDates = false;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: palette.card,
-      showDragHandle: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Recap privacy filters',
-                style: TextStyle(
-                  color: palette.textPrimary,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Choose what Solarium Wrapped should leave out.',
-                style: TextStyle(color: palette.textSecondary),
-              ),
-              SwitchListTile.adaptive(
-                title: const Text('People'),
-                value: hidePeople,
-                onChanged: (value) => setModalState(() => hidePeople = value),
-              ),
-              SwitchListTile.adaptive(
-                title: const Text('Places'),
-                value: hidePlaces,
-                onChanged: (value) => setModalState(() => hidePlaces = value),
-              ),
-              SwitchListTile.adaptive(
-                title: const Text('Sensitive dates'),
-                value: hideDates,
-                onChanged: (value) => setModalState(() => hideDates = value),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    return HighlightsHubView(controller: ctrl, palette: palette);
   }
 
   Widget _buildExploreBody(GalleryController ctrl, SolariumPalette palette) {
@@ -2413,170 +3763,358 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         }
       });
     }
-    return ListView(
-      controller: _exploreScrollController,
-      cacheExtent: 1200,
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
-      children: [
-        Text(
-          'Explore',
-          style: TextStyle(
-            color: palette.textPrimary,
-            fontSize: 21,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 14),
-        Text(
-          'Collections',
-          style: TextStyle(
-            color: palette.textSecondary,
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 48,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            children: albums.map((album) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: GestureDetector(
-                  onTap: () => _openAlbum(album),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
+    return Listener(
+      onPointerDown: (e) {
+        _explorePointers[e.pointer] = e.position;
+        if (_explorePointers.length == 1 &&
+            _exploreSelectionMode &&
+            ctrl.settings.omnidirectionalSelection &&
+            !_isExploreDragSelecting) {
+          final idx = _hitTestExploreGrid(
+            media.length,
+            ctrl.exploreGridColumns,
+            e.position,
+          );
+          if (idx != null) {
+            _pendingExploreOmnidirPos = e.position;
+            _pendingExploreOmnidirIdx = idx;
+          }
+        } else if (_explorePointers.length >= 2) {
+          _pendingExploreOmnidirPos = null;
+          _pendingExploreOmnidirIdx = null;
+        }
+        if (_explorePointers.length == 2) {
+          final pts = _explorePointers.values.toList();
+          _explorePinchStartDist = (pts[0] - pts[1]).distance;
+          _explorePinchLastFocalPoint = Offset(
+            (pts[0].dx + pts[1].dx) / 2,
+            (pts[0].dy + pts[1].dy) / 2,
+          );
+          _explorePinchBase = ctrl.exploreGridColumns.toDouble();
+          if (!_isExplorePinching) setState(() => _isExplorePinching = true);
+        }
+      },
+      onPointerMove: (e) {
+        if (!_explorePointers.containsKey(e.pointer)) return;
+        _explorePointers[e.pointer] = e.position;
+        if (_explorePointers.length == 1 &&
+            !_isExploreDragSelecting &&
+            _pendingExploreOmnidirPos != null &&
+            _pendingExploreOmnidirIdx != null &&
+            _exploreSelectionMode &&
+            ctrl.settings.omnidirectionalSelection) {
+          if ((e.position - _pendingExploreOmnidirPos!).distance > 8) {
+            final anchorIdx = _pendingExploreOmnidirIdx!;
+            _pendingExploreOmnidirPos = null;
+            _pendingExploreOmnidirIdx = null;
+            if (anchorIdx >= 0 && anchorIdx < media.length) {
+              final item = media[anchorIdx];
+              final shouldSelect = !_exploreSelectedIds.contains(item.id);
+              HapticFeedback.lightImpact();
+              setState(() {
+                _suppressNextExploreTap = true;
+                _isExploreDragSelecting = true;
+                _exploreDragSelectValue = shouldSelect;
+                _exploreDragAnchorIndex = anchorIdx;
+                _exploreLastHoveredIndex = anchorIdx;
+                _explorePreDragSelected = Set<String>.from(_exploreSelectedIds);
+                _exploreDragTouchedIds
+                  ..clear()
+                  ..add(item.id);
+                if (shouldSelect) {
+                  _exploreSelectedIds.add(item.id);
+                } else {
+                  _exploreSelectedIds.remove(item.id);
+                }
+              });
+              _updateExploreDragSelection(
+                media,
+                ctrl.exploreGridColumns,
+                e.position,
+                omnidirectionalTrail: true,
+              );
+            }
+            return;
+          }
+        }
+        if (_explorePointers.length == 1 && _isExploreDragSelecting) {
+          _updateExploreDragSelection(
+            media,
+            ctrl.exploreGridColumns,
+            e.position,
+            omnidirectionalTrail: ctrl.settings.omnidirectionalSelection,
+          );
+          return;
+        }
+        if (_explorePointers.length == 2 &&
+            _explorePinchStartDist != null &&
+            _explorePinchStartDist! > 0) {
+          final pts = _explorePointers.values.toList();
+          final distance = (pts[0] - pts[1]).distance;
+          if (distance <= 0) return;
+          final focal = Offset(
+            (pts[0].dx + pts[1].dx) / 2,
+            (pts[0].dy + pts[1].dy) / 2,
+          );
+          final lastFocal = _explorePinchLastFocalPoint;
+          if (lastFocal != null && _exploreScrollController.hasClients) {
+            final nextOffset =
+                (_exploreScrollController.offset - (focal.dy - lastFocal.dy))
+                    .clamp(
+                      0.0,
+                      _exploreScrollController.position.maxScrollExtent,
+                    );
+            if (nextOffset != _exploreScrollController.offset) {
+              _exploreScrollController.jumpTo(nextOffset);
+            }
+          }
+          _explorePinchLastFocalPoint = focal;
+          final scale = distance / _explorePinchStartDist!;
+          ctrl.setExploreGridColumns(
+            (_explorePinchBase / scale).round().clamp(1, 10),
+          );
+        }
+      },
+      onPointerUp: (e) {
+        _explorePointers.remove(e.pointer);
+        _pendingExploreOmnidirPos = null;
+        _pendingExploreOmnidirIdx = null;
+        if (_explorePointers.isEmpty && _isExploreDragSelecting) {
+          _onExploreLongPressEnd();
+        }
+        if (_explorePointers.isEmpty && _suppressNextExploreTap) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _suppressNextExploreTap = false;
+          });
+        }
+        if (_explorePointers.length == 2) {
+          final pts = _explorePointers.values.toList();
+          _explorePinchStartDist = (pts[0] - pts[1]).distance;
+          _explorePinchLastFocalPoint = Offset(
+            (pts[0].dx + pts[1].dx) / 2,
+            (pts[0].dy + pts[1].dy) / 2,
+          );
+          _explorePinchBase = ctrl.exploreGridColumns.toDouble();
+        } else if (_explorePointers.length < 2) {
+          _explorePinchStartDist = null;
+          _explorePinchLastFocalPoint = null;
+          if (_isExplorePinching) setState(() => _isExplorePinching = false);
+        }
+      },
+      onPointerCancel: (e) {
+        _explorePointers.remove(e.pointer);
+        _pendingExploreOmnidirPos = null;
+        _pendingExploreOmnidirIdx = null;
+        if (_explorePointers.isEmpty && _isExploreDragSelecting) {
+          _onExploreLongPressEnd();
+        }
+        if (_explorePointers.isEmpty && _suppressNextExploreTap) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _suppressNextExploreTap = false;
+          });
+        }
+        if (_explorePointers.length < 2) {
+          _explorePinchStartDist = null;
+          _explorePinchLastFocalPoint = null;
+          if (_isExplorePinching) setState(() => _isExplorePinching = false);
+        }
+      },
+      child: CustomScrollView(
+        key: _exploreScrollViewKey,
+        controller: _exploreScrollController,
+        physics:
+            (_isExplorePinching ||
+                _isExploreDragSelecting ||
+                (_exploreSelectionMode &&
+                    ctrl.settings.omnidirectionalSelection))
+            ? const NeverScrollableScrollPhysics()
+            : const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+        cacheExtent: 1200,
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    SolariumStrings.tr('explore'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w800,
                     ),
-                    decoration: BoxDecoration(
-                      color: palette.card,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: palette.border),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    SolariumStrings.tr('collections'),
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
                     ),
-                    child: Text(
-                      '${album.title} · ${album.shortBadgeCount}',
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 48,
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      itemCount: albums.length,
+                      itemBuilder: (context, i) {
+                        final album = albums[i];
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: GestureDetector(
+                            onTap: () => _openAlbum(album),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.card,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: palette.border),
+                              ),
+                              child: Text(
+                                '${album.title} · ${album.shortBadgeCount}',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    SolariumStrings.tr('all_media'),
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (media.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: Center(
+                  child: Text(
+                    ctrl.isExploreConsolidating
+                        ? 'Preparing your media...'
+                        : 'No media discovered',
+                    style: TextStyle(color: palette.textSecondary),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(0, 0, 0, 16),
+              sliver: SliverGrid.builder(
+                key: _exploreGridKey,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: ctrl.exploreGridColumns,
+                  crossAxisSpacing: 1.5,
+                  mainAxisSpacing: 1.5,
+                  childAspectRatio: 1.0,
+                ),
+                itemCount: media.length,
+                itemBuilder: (context, index) {
+                  final item = media[index];
+                  final isSelected = _exploreSelectedIds.contains(item.id);
+                  return RepaintBoundary(
+                    child: GestureDetector(
+                      onLongPressStart: (d) => _onExploreLongPressStart(
+                        media,
+                        ctrl.exploreGridColumns,
+                        d.globalPosition,
+                      ),
+                      onLongPressMoveUpdate: (d) => _onExploreLongPressMove(
+                        media,
+                        ctrl.exploreGridColumns,
+                        d.globalPosition,
+                      ),
+                      onLongPressEnd: (_) => _onExploreLongPressEnd(),
+                      onLongPressCancel: _onExploreLongPressEnd,
+                      onTap: () {
+                        if (_suppressNextExploreTap) {
+                          _suppressNextExploreTap = false;
+                          return;
+                        }
+                        if (_exploreSelectionMode) {
+                          HapticFeedback.lightImpact();
+                          setState(() {
+                            if (isSelected) {
+                              _exploreSelectedIds.remove(item.id);
+                            } else {
+                              _exploreSelectedIds.add(item.id);
+                            }
+                          });
+                        } else {
+                          _openMediaViewer(media, index, 'All media');
+                        }
+                      },
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          MediaArtworkTile(
+                            item: item,
+                            showBadges: ctrl.settings.showMediaBadges,
+                            thumbnailSize: 260,
+                          ),
+                          if (_exploreSelectionMode)
+                            IgnorePointer(
+                              child: SelectionTileOverlay(
+                                isSelected: isSelected,
+                                palette: palette,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Text(
-          'All media',
-          style: TextStyle(
-            color: palette.textSecondary,
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 8),
-        if (media.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 40),
-            child: Center(
-              child: Text(
-                ctrl.isExploreConsolidating
-                    ? 'Preparing your media...'
-                    : 'No media discovered',
-                style: TextStyle(color: palette.textSecondary),
+                  );
+                },
               ),
             ),
-          )
-        else
-          GestureDetector(
-            onScaleStart: (_) =>
-                _explorePinchBase = ctrl.exploreGridColumns.toDouble(),
-            onScaleUpdate: (details) {
-              if (details.scale == 1.0) return;
-              ctrl.setExploreGridColumns(
-                (_explorePinchBase / details.scale).round().clamp(1, 10),
-              );
-            },
-            child: GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              cacheExtent: 1200,
-              addAutomaticKeepAlives: true,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: ctrl.exploreGridColumns,
-                crossAxisSpacing: 5,
-                mainAxisSpacing: 5,
-              ),
-              itemCount: media.length,
-              itemBuilder: (context, index) => RepaintBoundary(
-                child: GestureDetector(
-                  onTap: () => _openMediaViewer(media, index, 'All media'),
-                  child: MediaArtworkTile(
-                    item: media[index],
-                    borderRadius: 10,
-                    thumbnailSize: 260,
+          if (ctrl.isExploreConsolidating || ctrl.hasMoreExploreItems)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Center(
+                  child: Text(
+                    ctrl.isExploreConsolidating
+                        ? 'Indexing more media…'
+                        : 'Scroll for more',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        if (ctrl.isExploreConsolidating || ctrl.hasMoreExploreItems)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            child: Center(
-              child: Text(
-                ctrl.isExploreConsolidating
-                    ? 'Indexing more media…'
-                    : 'Scroll for more',
-                style: TextStyle(
-                  color: palette.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        /* Legacy collection chips remain a separate curated strip. */
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: albums.map((album) {
-            return GestureDetector(
-              onTap: () => _openAlbum(album),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: palette.card,
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: palette.border),
-                ),
-                child: Text(
-                  '${album.title} · ${album.shortBadgeCount}',
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            );
-          }).toList(),
-        ),
-      ],
+          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+        ],
+      ),
     );
   }
 }
 
-class _NestedAlbumScreen extends StatelessWidget {
+class _NestedAlbumScreen extends StatefulWidget {
   const _NestedAlbumScreen({
     required this.controller,
     required this.group,
@@ -2588,122 +4126,459 @@ class _NestedAlbumScreen extends StatelessWidget {
   final SolariumPalette palette;
 
   @override
+  State<_NestedAlbumScreen> createState() => _NestedAlbumScreenState();
+}
+
+class _NestedAlbumScreenState extends State<_NestedAlbumScreen> {
+  final Set<String> _selectedIds = <String>{};
+  bool _selectionMode = false;
+  int _cols = 2;
+  int _pinchBaseCols = 2;
+  double? _pinchStart;
+  final Map<int, Offset> _pinchPointers = <int, Offset>{};
+
+  void _pinchChanged() {
+    if (_pinchPointers.length == 2) {
+      final pts = _pinchPointers.values.toList();
+      final dist = (pts[0] - pts[1]).distance;
+      if (_pinchStart == null || _pinchStart! <= 0) {
+        _pinchStart = dist;
+        _pinchBaseCols = _cols;
+        setState(() {});
+        return;
+      }
+      final next = (_pinchBaseCols / (dist / _pinchStart!)).round().clamp(
+        1,
+        6,
+      );
+      if (next != _cols) {
+        HapticFeedback.selectionClick();
+        setState(() => _cols = next);
+      }
+    } else if (_pinchStart != null) {
+      setState(() => _pinchStart = null);
+    }
+  }
+
+  AlbumItem _resolveLiveGroup() {
+    final filteredMatch = widget.controller.filteredAlbums
+        .where((a) => a.id == widget.group.id)
+        .firstOrNull;
+    if (filteredMatch != null) return filteredMatch;
+    final found = widget.controller.findAlbumById(widget.group.id);
+    if (found != null) return found;
+    return widget.group.copyWith(groupedAlbums: const []);
+  }
+
+  void _toggleSelect(AlbumItem child) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selectionMode = true;
+      if (!_selectedIds.add(child.id)) {
+        _selectedIds.remove(child.id);
+      }
+    });
+  }
+
+  void _exitSelection() {
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final ctrl = widget.controller;
+
     return ListenableBuilder(
-      listenable: controller,
+      listenable: ctrl,
       builder: (context, _) {
-        final liveGroup = controller.allAlbums.firstWhere(
-          (album) => album.id == group.id,
-          orElse: () => group,
-        );
+        final liveGroup = _resolveLiveGroup();
         final children = liveGroup.groupedAlbums;
-        return Scaffold(
-          backgroundColor: palette.background,
-          body: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        final childIds = children.map((c) => c.id).toSet();
+        _selectedIds.removeWhere((id) => !childIds.contains(id));
+        final selectedChildren = children
+            .where((c) => _selectedIds.contains(c.id))
+            .toList();
+        final hasPinned = selectedChildren.any((c) => c.isPinned);
+        final allPinned =
+            selectedChildren.isNotEmpty &&
+            selectedChildren.every((c) => c.isPinned);
+
+        return PopScope(
+          canPop: !_selectionMode,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _selectionMode) _exitSelection();
+          },
+          child: Scaffold(
+            resizeToAvoidBottomInset: false,
+            backgroundColor: palette.background,
+            body: Stack(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 6, 16, 12),
-                  child: Row(
+                SafeArea(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      IconButton(
-                        tooltip: 'Back',
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: Icon(
-                          Icons.arrow_back_rounded,
-                          color: palette.textPrimary,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+                        child: Row(
+                          children: [
+                            IconButton(
+                              tooltip: 'Back',
+                              onPressed: () {
+                                if (_selectionMode) {
+                                  _exitSelection();
+                                } else {
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                              icon: Icon(
+                                Icons.arrow_back_rounded,
+                                color: palette.textPrimary,
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                liveGroup.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${children.length} folders',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            PopupMenuButton<String>(
+                              icon: Icon(
+                                Icons.more_vert_rounded,
+                                color: palette.textPrimary,
+                              ),
+                              color: palette.card,
+                              onSelected: (value) async {
+                                if (value == 'select') {
+                                  setState(() => _selectionMode = true);
+                                } else if (value == 'select_all') {
+                                  setState(() {
+                                    _selectionMode = true;
+                                    _selectedIds
+                                      ..clear()
+                                      ..addAll(children.map((c) => c.id));
+                                  });
+                                } else if (value == 'exclude_group') {
+                                  await ctrl.excludeAlbum(liveGroup.id);
+                                  if (!context.mounted) return;
+                                  showSolariumToast(
+                                    context,
+                                    'Excluded ${liveGroup.title}',
+                                  );
+                                  Navigator.of(context).pop();
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'select',
+                                  child: Text(
+                                    'Select subfolders',
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                if (children.isNotEmpty)
+                                  PopupMenuItem(
+                                    value: 'select_all',
+                                    child: Text(
+                                      'Select all (${children.length})',
+                                      style: TextStyle(
+                                        color: palette.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                PopupMenuItem(
+                                  value: 'exclude_group',
+                                  child: Text(
+                                    'Exclude "${liveGroup.title}"',
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
-                      Expanded(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Text(
-                          liveGroup.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          liveGroup.relativePath != null &&
+                                  liveGroup.relativePath!.isNotEmpty
+                              ? liveGroup.relativePath!
+                              : 'Albums / ${liveGroup.title}',
                           style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
+                            color: palette.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
-                      Text(
-                        '${children.length} albums',
-                        style: TextStyle(
-                          color: palette.textSecondary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: children.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'No nested albums',
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                  ),
+                                ),
+                              )
+                            : Listener(
+                                onPointerDown: (e) {
+                                  _pinchPointers[e.pointer] = e.position;
+                                  _pinchStart = null;
+                                  _pinchChanged();
+                                },
+                                onPointerMove: (e) {
+                                  if (!_pinchPointers.containsKey(e.pointer)) {
+                                    return;
+                                  }
+                                  _pinchPointers[e.pointer] = e.position;
+                                  _pinchChanged();
+                                },
+                                onPointerUp: (e) {
+                                  _pinchPointers.remove(e.pointer);
+                                  _pinchChanged();
+                                },
+                                onPointerCancel: (e) {
+                                  _pinchPointers.remove(e.pointer);
+                                  _pinchChanged();
+                                },
+                                child: GridView.builder(
+                                cacheExtent: 600,
+                                addAutomaticKeepAlives: true,
+                                padding: EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  _selectionMode ? 150 : 24,
+                                ),
+                                physics: _pinchStart != null
+                                    ? const NeverScrollableScrollPhysics()
+                                    : const BouncingScrollPhysics(),
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: _cols,
+                                      crossAxisSpacing: 10,
+                                      mainAxisSpacing: 10,
+                                      childAspectRatio: 1,
+                                    ),
+                                itemCount: children.length,
+                                itemBuilder: (context, index) {
+                                  final child = children[index];
+                                  final isSelected = _selectedIds.contains(
+                                    child.id,
+                                  );
+                                  return GestureDetector(
+                                    key: ValueKey('album_nested_${child.id}'),
+                                    onLongPress: () => _toggleSelect(child),
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        _AlbumGridTile(
+                                          album: child,
+                                          columns: _cols,
+                                          onTap: () {
+                                            if (_selectionMode) {
+                                              _toggleSelect(child);
+                                              return;
+                                            }
+                                            HapticFeedback.selectionClick();
+                                            if (child.isGroup) {
+                                              Navigator.of(context).push(
+                                                _fadeAlbumRoute(
+                                                  _NestedAlbumScreen(
+                                                    controller: ctrl,
+                                                    group: child,
+                                                    palette: palette,
+                                                  ),
+                                                ),
+                                              );
+                                            } else {
+                                              Navigator.of(context).push(
+                                                _fadeAlbumRoute(
+                                                  AlbumDetailScreen(
+                                                    controller: ctrl,
+                                                    albumId: child.id,
+                                                    cachedCoverPath:
+                                                        child
+                                                            .coverOverridePath ??
+                                                        child.cachedCoverPath,
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                        if (isSelected)
+                                          Positioned.fill(
+                                            child: IgnorePointer(
+                                              child: DecoratedBox(
+                                                decoration: BoxDecoration(
+                                                  borderRadius:
+                                                      BorderRadius.circular(14),
+                                                  border: Border.all(
+                                                    color: palette.sliderActive,
+                                                    width: 3,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                              ),
                       ),
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Text(
-                    'Albums / ${liveGroup.title}',
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: children.isEmpty
-                      ? Center(
-                          child: Text(
-                            'No nested albums',
-                            style: TextStyle(color: palette.textSecondary),
-                          ),
-                        )
-                      : GridView.builder(
-                          cacheExtent: 1200,
-                          addAutomaticKeepAlives: true,
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                          physics: const BouncingScrollPhysics(),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                crossAxisSpacing: 10,
-                                mainAxisSpacing: 10,
-                                childAspectRatio: 1,
-                              ),
-                          itemCount: children.length,
-                          itemBuilder: (context, index) {
-                            final child = children[index];
-                            return _AlbumGridTile(
-                              album: child,
-                              columns: 2,
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                if (child.isGroup) {
-                                  Navigator.of(context).push(
-                                    _fadeAlbumRoute(
-                                      _NestedAlbumScreen(
-                                        controller: controller,
-                                        group: child,
-                                        palette: palette,
-                                      ),
-                                    ),
-                                  );
-                                } else {
-                                  Navigator.of(context).push(
-                                    _fadeAlbumRoute(
-                                      AlbumDetailScreen(
-                                        controller: controller,
-                                        albumId: child.id,
-                                        cachedCoverPath: child.cachedCoverPath,
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
+                if (_selectionMode)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: MediaQuery.paddingOf(context).bottom + 14,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        FloatingSelectionCountPill(
+                          palette: palette,
+                          selectedCount: selectedChildren.length,
+                          allSelected:
+                              children.isNotEmpty &&
+                              selectedChildren.length == children.length,
+                          onClose: _exitSelection,
+                          onToggleSelectAll: () {
+                            HapticFeedback.lightImpact();
+                            setState(() {
+                              if (selectedChildren.length == children.length &&
+                                  children.isNotEmpty) {
+                                _selectedIds.clear();
+                              } else {
+                                _selectedIds
+                                  ..clear()
+                                  ..addAll(children.map((c) => c.id));
+                              }
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        AlbumMultiSelectActionBar(
+                          palette: palette,
+                          enabled: selectedChildren.isNotEmpty,
+                          showCover: selectedChildren.length == 1,
+                          hasPinned: hasPinned,
+                          allPinned: allPinned,
+                          onCover: () async {
+                            if (selectedChildren.length != 1) return;
+                            final target = selectedChildren.first;
+                            final result = await showPhotoCoverPicker(
+                              context: context,
+                              controller: ctrl,
+                              palette: palette,
+                              selectedAlbum: target,
+                            );
+                            if (!mounted || result == null) return;
+                            if (result.reset) {
+                              ctrl.resetAlbumCover(target.id);
+                            } else if (result.cover != null) {
+                              ctrl.changeAlbumCover(target.id, result.cover!);
+                            }
+                            _exitSelection();
+                          },
+                          onRename: () async {
+                            if (selectedChildren.length != 1) return;
+                            final target = selectedChildren.first;
+                            final nextTitle = await showSolariumRenameDialog(
+                              context: context,
+                              palette: palette,
+                              title: 'Rename folder',
+                              initialValue: target.title,
+                              hintText: 'Folder name',
+                            );
+                            if (nextTitle == null || !mounted) return;
+                            ctrl.renameAlbum(target.id, nextTitle);
+                            _exitSelection();
+                          },
+                          onPin: () {
+                            for (final c in selectedChildren.where(
+                              (c) => !c.isPinned,
+                            )) {
+                              ctrl.togglePinAlbum(c.id);
+                            }
+                            _exitSelection();
+                          },
+                          onUnpin: () {
+                            for (final c in selectedChildren.where(
+                              (c) => c.isPinned,
+                            )) {
+                              ctrl.togglePinAlbum(c.id);
+                            }
+                            _exitSelection();
+                          },
+                          onHide: () async {
+                            final count = selectedChildren.length;
+                            for (final c in selectedChildren) {
+                              await ctrl.hideAlbum(c.id);
+                            }
+                            if (!context.mounted) return;
+                            _exitSelection();
+                            showSolariumToast(
+                              context,
+                              'Hidden $count subfolder${count == 1 ? '' : 's'}',
+                            );
+                          },
+                          onExclude: () async {
+                            final count = selectedChildren.length;
+                            for (final c in selectedChildren) {
+                              await ctrl.excludeAlbum(c.id);
+                            }
+                            if (!context.mounted) return;
+                            _exitSelection();
+                            showSolariumToast(
+                              context,
+                              'Excluded $count subfolder${count == 1 ? '' : 's'}',
+                            );
+                          },
+                          onDelete: () async {
+                            final count = selectedChildren.length;
+                            for (final c in selectedChildren) {
+                              await ctrl.deleteAlbum(c.id);
+                            }
+                            if (!context.mounted) return;
+                            _exitSelection();
+                            showSolariumToast(
+                              context,
+                              'Deleted $count subfolder${count == 1 ? '' : 's'}',
                             );
                           },
                         ),
-                ),
+                      ],
+                    ),
+                  ),
               ],
             ),
           ),
@@ -2798,14 +4673,11 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
       },
       builder: (context, candidateData, _) {
         final isTargeted = candidateData.isNotEmpty;
-        final tile = ViewportEntrance(
-          delay: 12,
-          child: RepaintBoundary(
-            child: _AlbumGridTile(
-              album: widget.album,
-              columns: widget.columns,
-              onTap: null,
-            ),
+        final tile = RepaintBoundary(
+          child: _AlbumGridTile(
+            album: widget.album,
+            columns: widget.columns,
+            onTap: null,
           ),
         );
 
@@ -2881,7 +4753,6 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
         final selectionChild = GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -3053,6 +4924,7 @@ class _FilterPill extends StatelessWidget {
 
 class _AlbumGridTile extends StatelessWidget {
   const _AlbumGridTile({
+    super.key,
     required this.album,
     required this.columns,
     required this.onTap,
@@ -3074,18 +4946,18 @@ class _AlbumGridTile extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            AlbumCoverArtwork(album: album),
-            Positioned.fill(
+            AlbumCoverArtwork(album: album, borderRadius: 0),
+            const Positioned.fill(
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    stops: const [0.35, 0.72, 1.0],
+                    stops: [0.35, 0.72, 1.0],
                     colors: [
                       Colors.transparent,
-                      Colors.black.withValues(alpha: 0.45),
-                      Colors.black.withValues(alpha: 0.88),
+                      Color(0x73000000),
+                      Color(0xE0000000),
                     ],
                   ),
                 ),
@@ -3181,4 +5053,23 @@ class _AlbumGridTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Stops a focused child from scrolling its ancestor list to reveal the caret,
+/// which fights with result-list size changes while typing or deleting.
+class _NoRevealOnScroll extends SingleChildRenderObjectWidget {
+  const _NoRevealOnScroll({required Widget child}) : super(child: child);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderNoReveal();
+}
+
+class _RenderNoReveal extends RenderProxyBox {
+  @override
+  void showOnScreen({
+    RenderObject? descendant,
+    Rect? rect,
+    Duration duration = Duration.zero,
+    Curve curve = Curves.ease,
+  }) {}
 }

@@ -94,8 +94,14 @@ class _ExpressiveSliderPainter extends CustomPainter {
     final usableWidth = size.width - thumbWidth;
     final thumbCenterX = (thumbWidth / 2) + ratio * usableWidth;
 
-    final leftEnd = (thumbCenterX - thumbWidth / 2 - thumbGap).clamp(0.0, size.width);
-    final rightStart = (thumbCenterX + thumbWidth / 2 + thumbGap).clamp(0.0, size.width);
+    final leftEnd = (thumbCenterX - thumbWidth / 2 - thumbGap).clamp(
+      0.0,
+      size.width,
+    );
+    final rightStart = (thumbCenterX + thumbWidth / 2 + thumbGap).clamp(
+      0.0,
+      size.width,
+    );
 
     if (leftEnd > 4) {
       final activeRect = RRect.fromRectAndCorners(
@@ -111,7 +117,11 @@ class _ExpressiveSliderPainter extends CustomPainter {
     if (size.width - rightStart > 4) {
       final inactiveRect = RRect.fromRectAndCorners(
         Rect.fromLTRB(
-            rightStart, cy - trackHeight / 2, size.width, cy + trackHeight / 2),
+          rightStart,
+          cy - trackHeight / 2,
+          size.width,
+          cy + trackHeight / 2,
+        ),
         topLeft: const Radius.circular(2.5),
         bottomLeft: const Radius.circular(2.5),
         topRight: const Radius.circular(7),
@@ -120,9 +130,10 @@ class _ExpressiveSliderPainter extends CustomPainter {
       canvas.drawRRect(inactiveRect, Paint()..color = inactiveTrackColor);
     }
 
-    // Draw stop indicator dots
+    // Draw stop indicator dots (only endpoints when many steps to keep track clean)
     const dotRadius = 1.6;
-    for (var step = 0; step <= totalSteps; step++) {
+    final stepIncrement = totalSteps > 12 ? totalSteps : 1;
+    for (var step = 0; step <= totalSteps; step += stepIncrement) {
       final stepRatio = totalSteps == 0 ? 0.0 : step / totalSteps;
       final dotX = 8.0 + stepRatio * (size.width - 16.0);
       if ((dotX - thumbCenterX).abs() < thumbGap + 4) continue;

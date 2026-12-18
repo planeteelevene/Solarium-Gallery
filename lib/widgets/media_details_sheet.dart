@@ -18,8 +18,8 @@ Future<void> showMediaDetailsSheet({
   required Future<void> Function() onCopy,
   required Future<void> Function() onMove,
   required Future<void> Function() onEdit,
-  required Future<void> Function() onAddToCollection,
-  required Future<void> Function(String value) onRename,
+  required Future<void> Function() onAddToFolder,
+  required Future<String?> Function(String value) onRename,
   required Future<void> Function(DateTime value) onDateChanged,
   required Future<void> Function() onLocation,
   required Future<void> Function() onExif,
@@ -42,7 +42,7 @@ Future<void> showMediaDetailsSheet({
       onCopy: onCopy,
       onMove: onMove,
       onEdit: onEdit,
-      onAddToCollection: onAddToCollection,
+      onAddToFolder: onAddToFolder,
       onRename: onRename,
       onDateChanged: onDateChanged,
       onLocation: onLocation,
@@ -66,11 +66,14 @@ class MediaDetailsSheet extends StatefulWidget {
     required this.onCopy,
     required this.onMove,
     required this.onEdit,
-    required this.onAddToCollection,
+    required this.onAddToFolder,
     required this.onRename,
     required this.onDateChanged,
     required this.onLocation,
     required this.onExif,
+    this.onClose,
+    this.scrollController,
+    this.scrollEnabled = true,
   });
 
   final SolariumPalette palette;
@@ -85,11 +88,14 @@ class MediaDetailsSheet extends StatefulWidget {
   final Future<void> Function() onCopy;
   final Future<void> Function() onMove;
   final Future<void> Function() onEdit;
-  final Future<void> Function() onAddToCollection;
-  final Future<void> Function(String value) onRename;
+  final Future<void> Function() onAddToFolder;
+  final Future<String?> Function(String value) onRename;
   final Future<void> Function(DateTime value) onDateChanged;
   final Future<void> Function() onLocation;
   final Future<void> Function() onExif;
+  final VoidCallback? onClose;
+  final ScrollController? scrollController;
+  final bool scrollEnabled;
 
   @override
   State<MediaDetailsSheet> createState() => _MediaDetailsSheetState();
@@ -98,17 +104,19 @@ class MediaDetailsSheet extends StatefulWidget {
 class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
   late final TextEditingController _descriptionController;
   late DateTime _date;
+  late String _title;
   String? _path;
   int? _fileSize;
 
   Color get _surface =>
-      widget.palette.isDark ? const Color(0xFF1D1A25) : widget.palette.elevated;
+      widget.palette.isDark ? const Color(0xFF1B1B1E) : widget.palette.elevated;
 
   @override
   void initState() {
     super.initState();
     _descriptionController = TextEditingController(text: widget.description);
     _date = widget.item.assetEntity?.createDateTime ?? DateTime.now();
+    _title = widget.item.title;
     _loadFileMetadata();
   }
 
@@ -166,51 +174,90 @@ class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
 
   Future<void> _editName() async {
     HapticFeedback.selectionClick();
-    final controller = TextEditingController(
-      text: _baseName(widget.item.title),
-    );
+    final controller = TextEditingController(text: _baseName(_title));
     final value = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: _surface,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-        title: const Text('Rename file'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560),
-          child: SizedBox(
-            width: double.infinity,
-            child: TextField(
-              controller: controller,
-              autofocus: true,
-              maxLines: 2,
-              minLines: 1,
-              textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(
-                labelText: 'File name',
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-              ),
-              onSubmitted: (value) => Navigator.pop(dialogContext, value),
+      builder: (dialogContext) {
+        final colorScheme = Theme.of(dialogContext).colorScheme;
+        return AlertDialog(
+          backgroundColor: colorScheme.surfaceContainerHigh,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+          ),
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 24,
+          ),
+          title: Text(
+            'Rename file',
+            style: TextStyle(
+              color: colorScheme.onSurface,
+              fontWeight: FontWeight.w800,
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: SizedBox(
+              width: double.infinity,
+              child: TextField(
+                controller: controller,
+                autofocus: true,
+                maxLines: 2,
+                minLines: 1,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'File name',
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                ),
+                onSubmitted: (value) => Navigator.pop(dialogContext, value),
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(
+                'Cancel',
+                style: TextStyle(
+                  color: colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: colorScheme.primary,
+                foregroundColor: colorScheme.onPrimary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              onPressed: () => Navigator.pop(dialogContext, controller.text),
+              child: const Text('Save'),
+            ),
+          ],
+        );
+      },
     );
     controller.dispose();
     if (value == null || value.trim().isEmpty) return;
-    await widget.onRename(value.trim());
+    final updatedTitle = await widget.onRename(value.trim());
+    if (!mounted || updatedTitle == null || updatedTitle.trim().isEmpty) {
+      return;
+    }
+    setState(() {
+      _title = updatedTitle;
+      if (_path != null) {
+        final sep = _path!.lastIndexOf('/');
+        if (sep >= 0) {
+          _path = '${_path!.substring(0, sep + 1)}$updatedTitle';
+        }
+      }
+    });
   }
 
   Future<void> _editDate() async {
@@ -260,6 +307,9 @@ class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
         : '${entity.width} × ${entity.height} '
               '(${(entity.width * entity.height / 1000000).toStringAsFixed(1)} MP)';
     final dateTitle = _dateLabel(_date);
+    final bottomInset =
+        MediaQuery.paddingOf(context).bottom +
+        MediaQuery.viewInsetsOf(context).bottom;
 
     return Material(
       color: widget.palette.background,
@@ -272,21 +322,39 @@ class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
           maxHeight: MediaQuery.sizeOf(context).height * 0.94,
         ),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+          controller: widget.scrollController,
+          physics: widget.scrollEnabled
+              ? const ClampingScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(16, 8, 16, 20 + bottomInset),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Center(
-                child: Container(
-                  width: 42,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: widget.palette.textSecondary,
-                    borderRadius: BorderRadius.circular(99),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onClose,
+                onVerticalDragEnd: (details) {
+                  if (widget.onClose != null &&
+                      (details.velocity.pixelsPerSecond.dy > 200)) {
+                    widget.onClose!();
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Center(
+                    child: Container(
+                      width: 42,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: widget.palette.textSecondary,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 6),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -330,21 +398,21 @@ class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 8),
               Text(
                 'Details',
                 style: TextStyle(
                   color: widget.palette.textPrimary,
-                  fontSize: 17,
+                  fontSize: 16,
                   fontWeight: FontWeight.w900,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 6),
               _MetadataCard(
                 palette: widget.palette,
                 icon: Icons.image_outlined,
                 title: 'File name',
-                value: widget.item.title,
+                value: _title,
                 action: Icons.edit_rounded,
                 onTap: _editName,
               ),
@@ -399,9 +467,10 @@ class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
                 action: Icons.chevron_right_rounded,
                 onTap: widget.onLocation,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 6),
               _ActionGrid(
                 palette: widget.palette,
+                onClose: widget.onClose,
                 actions: [
                   _SheetAction('Share', Icons.share_outlined, widget.onShare),
                   _SheetAction(
@@ -427,9 +496,9 @@ class _MediaDetailsSheetState extends State<MediaDetailsSheet> {
                   ),
                   _SheetAction('Edit', Icons.edit_rounded, widget.onEdit),
                   _SheetAction(
-                    'Add to collection',
-                    Icons.add_photo_alternate_outlined,
-                    widget.onAddToCollection,
+                    'Add to folder',
+                    Icons.create_new_folder_outlined,
+                    widget.onAddToFolder,
                   ),
                 ],
               ),
@@ -449,32 +518,42 @@ class _SheetAction {
 }
 
 class _ActionGrid extends StatelessWidget {
-  const _ActionGrid({required this.palette, required this.actions});
+  const _ActionGrid({
+    required this.palette,
+    required this.actions,
+    this.onClose,
+  });
   final SolariumPalette palette;
   final List<_SheetAction> actions;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
     return GridView.builder(
+      padding: EdgeInsets.zero,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       itemCount: actions.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        crossAxisSpacing: 10,
-        mainAxisSpacing: 10,
-        mainAxisExtent: 66,
+        crossAxisSpacing: 6,
+        mainAxisSpacing: 6,
+        mainAxisExtent: 46,
       ),
       itemBuilder: (context, index) {
         final action = actions[index];
         return Material(
-          color: palette.isDark ? const Color(0xFF1D1A25) : palette.card,
+          color: palette.isDark ? const Color(0xFF1B1B1E) : palette.card,
           borderRadius: BorderRadius.circular(16),
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: () async {
               HapticFeedback.lightImpact();
-              Navigator.of(context).pop();
+              if (onClose != null) {
+                onClose!();
+              } else {
+                Navigator.of(context).pop();
+              }
               await action.onTap();
             },
             child: Padding(
@@ -524,12 +603,12 @@ class _MetadataCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.only(bottom: 6),
       child: Material(
-        color: palette.isDark ? const Color(0xFF1D1A25) : palette.card,
-        borderRadius: BorderRadius.circular(16),
+        color: palette.isDark ? const Color(0xFF1B1B1E) : palette.card,
+        borderRadius: BorderRadius.circular(14),
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           onTap: onTap == null
               ? null
               : () {
@@ -537,11 +616,11 @@ class _MetadataCard extends StatelessWidget {
                   onTap!();
                 },
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             child: Row(
               children: [
-                Icon(icon, color: palette.textSecondary, size: 22),
-                const SizedBox(width: 14),
+                Icon(icon, color: palette.textSecondary, size: 20),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -551,18 +630,18 @@ class _MetadataCard extends StatelessWidget {
                         style: TextStyle(
                           color: palette.textPrimary,
                           fontWeight: FontWeight.w800,
-                          fontSize: 13,
+                          fontSize: 12.5,
                         ),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 2),
                       Text(
                         value,
-                        maxLines: 3,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: palette.textSecondary,
                           fontWeight: FontWeight.w600,
-                          fontSize: 12,
+                          fontSize: 11.5,
                         ),
                       ),
                     ],
@@ -601,8 +680,8 @@ class _CircleAction extends StatelessWidget {
           onTap();
         },
         child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Icon(icon, color: palette.textPrimary, size: 24),
+          padding: const EdgeInsets.all(12),
+          child: Icon(icon, color: palette.textPrimary, size: 22),
         ),
       ),
     );

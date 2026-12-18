@@ -192,6 +192,7 @@ class _SolariumFloatingNavBarState extends State<SolariumFloatingNavBar> {
               ),
             ),
             child: _TactileNavPillItem(
+              key: ValueKey(tab),
               icon: icon,
               activeIcon: activeIcon,
               isActive: widget.activeTab == tab,
@@ -281,6 +282,7 @@ class _FloatingActionButtonState extends State<_FloatingActionButton> {
 
 class _TactileNavPillItem extends StatefulWidget {
   const _TactileNavPillItem({
+    super.key,
     required this.icon,
     this.activeIcon,
     required this.isActive,
@@ -307,36 +309,64 @@ class _TactileNavPillItemState extends State<_TactileNavPillItem> {
 
   @override
   Widget build(BuildContext context) {
+    final activeColor = widget.palette.accentPillText;
+    final idleColor = widget.palette.textSecondary;
     return Tooltip(
       message: widget.tooltip,
       child: ExpressiveTapScale(
-        child: Material(
-          color: widget.isActive
-              ? widget.palette.accentPill
-              : Colors.transparent,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() => _animationToken++);
-              widget.onTap();
-            },
-            child: SizedBox(
-              width: 46,
-              height: 46,
-              child: AnimatedNavIcon(
-                kind: widget.motionKind,
-                icon: widget.icon,
-                activeIcon: widget.activeIcon,
-                color: widget.isActive
-                    ? widget.palette.accentPillText
-                    : widget.palette.textSecondary,
-                size: 21,
-                isActive: widget.isActive,
-                animationToken: _animationToken,
+        child: SizedBox(
+          width: 46,
+          height: 46,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              AnimatedOpacity(
+                opacity: widget.isActive ? 1.0 : 0.0,
+                duration: Duration(milliseconds: widget.isActive ? 140 : 260),
+                curve: Curves.easeOutCubic,
+                child: AnimatedScale(
+                  scale: widget.isActive ? 1.0 : 0.35,
+                  duration: Duration(milliseconds: widget.isActive ? 620 : 280),
+                  curve: widget.isActive
+                      ? Curves.elasticOut
+                      : Curves.easeInCubic,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.palette.accentPill,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              Material(
+                color: Colors.transparent,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _animationToken++);
+                    widget.onTap();
+                  },
+                  child: TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(
+                      end: widget.isActive ? activeColor : idleColor,
+                    ),
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, color, _) => AnimatedNavIcon(
+                      kind: widget.motionKind,
+                      icon: widget.icon,
+                      activeIcon: widget.activeIcon,
+                      color: color ?? idleColor,
+                      size: 21,
+                      isActive: widget.isActive,
+                      animationToken: _animationToken,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

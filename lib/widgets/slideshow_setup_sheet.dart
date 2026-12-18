@@ -12,7 +12,7 @@ Future<bool> showSlideshowSetupSheet({
   final started = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: palette.card,
+    backgroundColor: palette.menuSurface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),

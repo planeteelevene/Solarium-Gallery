@@ -6,7 +6,7 @@ typedef ThumbnailLoader = Future<Uint8List?> Function();
 /// A small LIFO dispatcher for MediaStore thumbnail work. New viewport work
 /// is inserted at the front so a fast fling does not wait behind stale rows.
 class ThumbnailDecodeQueue {
-  ThumbnailDecodeQueue({this.maxConcurrent = 6});
+  ThumbnailDecodeQueue({this.maxConcurrent = 10});
 
   final int maxConcurrent;
   final List<_ThumbnailTask> _pending = <_ThumbnailTask>[];

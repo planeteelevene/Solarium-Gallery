@@ -21,12 +21,14 @@ class DevicePermissionSnapshot {
   const DevicePermissionSnapshot({
     this.mediaPermission = PermissionState.notDetermined,
     this.fullStorageAccess = false,
+    this.manageMediaGranted = false,
     this.notificationsGranted = false,
     this.checkedAtStartup = false,
   });
 
   final PermissionState mediaPermission;
   final bool fullStorageAccess;
+  final bool manageMediaGranted;
   final bool notificationsGranted;
   final bool checkedAtStartup;
 
@@ -36,12 +38,14 @@ class DevicePermissionSnapshot {
   DevicePermissionSnapshot copyWith({
     PermissionState? mediaPermission,
     bool? fullStorageAccess,
+    bool? manageMediaGranted,
     bool? notificationsGranted,
     bool? checkedAtStartup,
   }) {
     return DevicePermissionSnapshot(
       mediaPermission: mediaPermission ?? this.mediaPermission,
       fullStorageAccess: fullStorageAccess ?? this.fullStorageAccess,
+      manageMediaGranted: manageMediaGranted ?? this.manageMediaGranted,
       notificationsGranted: notificationsGranted ?? this.notificationsGranted,
       checkedAtStartup: checkedAtStartup ?? this.checkedAtStartup,
     );
@@ -149,14 +153,21 @@ class AlbumItem {
     this.hasPhotos = true,
     this.hasVideos = false,
     this.isVideoAlbum = false,
+    this.photoCount,
+    this.videoCount,
+    this.photoCoverAsset,
+    this.videoCoverAsset,
     this.isPinned = false,
     this.isHidden = false,
     this.isExcluded = false,
     this.pathEntity,
+    this.relativePath,
     this.coverAsset,
     this.cachedCoverPath,
+    this.coverOverridePath,
     this.customCoverAssetId,
     this.customCover,
+    this.isCustomCoverLocked = false,
     this.groupedAlbums = const [],
     this.hasLoadedAllItems = false,
     this.nextPageToLoad = 0,
@@ -175,19 +186,31 @@ class AlbumItem {
   final bool hasPhotos;
   final bool hasVideos;
   final bool isVideoAlbum;
+  final int? photoCount;
+  final int? videoCount;
+  final AssetEntity? photoCoverAsset;
+  final AssetEntity? videoCoverAsset;
   final bool isPinned;
   final bool isHidden;
   final bool isExcluded;
   final AssetPathEntity? pathEntity;
+  final String? relativePath;
   final AssetEntity? coverAsset;
   final String? cachedCoverPath;
+  final String? coverOverridePath;
   final String? customCoverAssetId;
   final MediaItem? customCover;
+  final bool isCustomCoverLocked;
   final List<AlbumItem> groupedAlbums;
   final bool hasLoadedAllItems;
   final int nextPageToLoad;
 
   bool get isGroup => groupedAlbums.isNotEmpty;
+  bool get hasLockedCustomCover =>
+      isCustomCoverLocked &&
+      ((customCoverAssetId != null && customCoverAssetId!.isNotEmpty) ||
+          (coverOverridePath != null && coverOverridePath!.isNotEmpty) ||
+          customCover != null);
 
   AlbumItem copyWith({
     String? title,
@@ -198,21 +221,47 @@ class AlbumItem {
     bool? hasPhotos,
     bool? hasVideos,
     bool? isVideoAlbum,
+    int? photoCount,
+    int? videoCount,
+    AssetEntity? photoCoverAsset,
+    AssetEntity? videoCoverAsset,
     bool? isPinned,
     bool? isHidden,
     bool? isExcluded,
+    String? relativePath,
     AssetEntity? coverAsset,
     bool clearCoverAsset = false,
     String? cachedCoverPath,
     bool clearCachedCoverPath = false,
+    String? coverOverridePath,
+    bool clearCoverOverridePath = false,
     String? customCoverAssetId,
     bool clearCustomCoverAssetId = false,
     MediaItem? customCover,
     bool clearCustomCover = false,
+    bool? isCustomCoverLocked,
     List<AlbumItem>? groupedAlbums,
     bool? hasLoadedAllItems,
     int? nextPageToLoad,
   }) {
+    final nextLocked = isCustomCoverLocked ?? this.isCustomCoverLocked;
+    final unlocking =
+        isCustomCoverLocked == false ||
+        clearCustomCover ||
+        clearCustomCoverAssetId;
+    final updatingLockedCover =
+        customCover != null ||
+        (customCoverAssetId != null &&
+            customCoverAssetId != this.customCoverAssetId);
+    final preserveLockedCover = nextLocked && !unlocking;
+    final resolvedCoverAsset = preserveLockedCover
+        ? (clearCoverAsset
+              ? coverAsset
+              : updatingLockedCover
+              ? (coverAsset ?? this.coverAsset)
+              : (this.coverAsset ?? coverAsset))
+        : (coverAsset ?? (clearCoverAsset ? null : this.coverAsset));
+
     return AlbumItem(
       id: id,
       title: title ?? this.title,
@@ -227,22 +276,88 @@ class AlbumItem {
       hasPhotos: hasPhotos ?? this.hasPhotos,
       hasVideos: hasVideos ?? this.hasVideos,
       isVideoAlbum: isVideoAlbum ?? this.isVideoAlbum,
+      photoCount: photoCount ?? this.photoCount,
+      videoCount: videoCount ?? this.videoCount,
+      photoCoverAsset: photoCoverAsset ?? this.photoCoverAsset,
+      videoCoverAsset: videoCoverAsset ?? this.videoCoverAsset,
       isPinned: isPinned ?? this.isPinned,
       isHidden: isHidden ?? this.isHidden,
       isExcluded: isExcluded ?? this.isExcluded,
       pathEntity: pathEntity,
-      coverAsset: coverAsset ?? (clearCoverAsset ? null : this.coverAsset),
-      cachedCoverPath: clearCachedCoverPath
+      relativePath: relativePath ?? this.relativePath,
+      coverAsset: resolvedCoverAsset,
+      cachedCoverPath: clearCachedCoverPath && !preserveLockedCover
           ? null
           : cachedCoverPath ?? this.cachedCoverPath,
+      coverOverridePath: clearCoverOverridePath
+          ? null
+          : coverOverridePath ?? this.coverOverridePath,
       customCoverAssetId: clearCustomCoverAssetId
           ? null
           : customCoverAssetId ?? this.customCoverAssetId,
       customCover: clearCustomCover ? null : customCover ?? this.customCover,
+      isCustomCoverLocked: nextLocked,
       groupedAlbums: groupedAlbums ?? this.groupedAlbums,
       hasLoadedAllItems: hasLoadedAllItems ?? this.hasLoadedAllItems,
       nextPageToLoad: nextPageToLoad ?? this.nextPageToLoad,
     );
+  }
+
+  AlbumItem forFilter(AlbumFilter filter) {
+    if (filter == AlbumFilter.all) return this;
+    if (isGroup) {
+      final projectedMembers = [
+        for (final member in groupedAlbums)
+          if (filter == AlbumFilter.photoAlbums
+              ? member.hasPhotos
+              : (member.hasVideos || member.isVideoAlbum))
+            member.forFilter(filter),
+      ];
+      if (projectedMembers.isEmpty) return this;
+      final total = projectedMembers.fold<int>(
+        0,
+        (sum, m) => sum + m.displayItemCount,
+      );
+      return copyWith(
+        groupedAlbums: projectedMembers,
+        displayItemCount: total,
+        coverAsset: isCustomCoverLocked
+            ? coverAsset
+            : projectedMembers.first.coverAsset,
+        isVideoAlbum: filter == AlbumFilter.videoAlbums,
+      );
+    }
+    if (filter == AlbumFilter.photoAlbums) {
+      if (!hasPhotos) return this;
+      final resolvedCount =
+          photoCount ??
+          (items.isNotEmpty
+              ? items.where((m) => !m.isVideo).length
+              : displayItemCount);
+      return copyWith(
+        displayItemCount: hasVideos ? resolvedCount : displayItemCount,
+        coverAsset: isCustomCoverLocked
+            ? coverAsset
+            : (photoCoverAsset ?? coverAsset),
+        isVideoAlbum: false,
+      );
+    }
+    if (filter == AlbumFilter.videoAlbums) {
+      if (!hasVideos && !isVideoAlbum) return this;
+      final resolvedCount =
+          videoCount ??
+          (items.isNotEmpty
+              ? items.where((m) => m.isVideo).length
+              : displayItemCount);
+      return copyWith(
+        displayItemCount: hasPhotos ? resolvedCount : displayItemCount,
+        coverAsset: isCustomCoverLocked
+            ? coverAsset
+            : (videoCoverAsset ?? coverAsset),
+        isVideoAlbum: true,
+      );
+    }
+    return this;
   }
 
   String get formattedCount {
@@ -294,10 +409,12 @@ class UniversalSearchResults {
   const UniversalSearchResults({
     required this.albums,
     required this.mediaItems,
+    this.mediaTruncated = false,
   });
 
   final List<AlbumItem> albums;
   final List<MediaItem> mediaItems;
+  final bool mediaTruncated;
 }
 
 class AlbumViewMemory {
@@ -362,6 +479,7 @@ class AppSettings {
   const AppSettings({
     this.themeOption = AppThemeOption.dark,
     this.accentColor = const Color(0xFF7B61FF),
+    this.surfaceGreyColor,
     this.amoledPitchBlack = false,
     this.materialYouDynamic = false,
     this.appFont = 'Qilka Bold',
@@ -375,9 +493,12 @@ class AppSettings {
     this.autoPlayVideos = true,
     this.carouselEnabled = true,
     this.omnidirectionalSelection = false,
+    this.deleteInstantly = true,
     this.gestureZoneWidth = 0.25,
     this.gestureZoneHeight = 0.90,
     this.startVideosMuted = false,
+    this.videoSkipSeconds = 10,
+    this.albumMosaicMode = true,
     this.slideshowIntervalSeconds = 3,
     this.slideshowShuffle = false,
     this.slideshowFade = false,
@@ -407,6 +528,7 @@ class AppSettings {
 
   final AppThemeOption themeOption;
   final Color accentColor;
+  final Color? surfaceGreyColor;
   final bool amoledPitchBlack;
   final bool materialYouDynamic;
   final String appFont;
@@ -420,9 +542,12 @@ class AppSettings {
   final bool autoPlayVideos;
   final bool carouselEnabled;
   final bool omnidirectionalSelection;
+  final bool deleteInstantly;
   final double gestureZoneWidth;
   final double gestureZoneHeight;
   final bool startVideosMuted;
+  final int videoSkipSeconds;
+  final bool albumMosaicMode;
   final int slideshowIntervalSeconds;
   final bool slideshowShuffle;
   final bool slideshowFade;
@@ -440,6 +565,8 @@ class AppSettings {
   AppSettings copyWith({
     AppThemeOption? themeOption,
     Color? accentColor,
+    Color? surfaceGreyColor,
+    bool clearSurfaceGreyColor = false,
     bool? amoledPitchBlack,
     bool? materialYouDynamic,
     String? appFont,
@@ -454,9 +581,12 @@ class AppSettings {
     bool? autoPlayVideos,
     bool? carouselEnabled,
     bool? omnidirectionalSelection,
+    bool? deleteInstantly,
     double? gestureZoneWidth,
     double? gestureZoneHeight,
     bool? startVideosMuted,
+    int? videoSkipSeconds,
+    bool? albumMosaicMode,
     int? slideshowIntervalSeconds,
     bool? slideshowShuffle,
     bool? slideshowFade,
@@ -476,6 +606,9 @@ class AppSettings {
     return AppSettings(
       themeOption: themeOption ?? this.themeOption,
       accentColor: accentColor ?? this.accentColor,
+      surfaceGreyColor: clearSurfaceGreyColor
+          ? null
+          : (surfaceGreyColor ?? this.surfaceGreyColor),
       amoledPitchBlack: amoledPitchBlack ?? this.amoledPitchBlack,
       materialYouDynamic: materialYouDynamic ?? this.materialYouDynamic,
       appFont: appFont ?? this.appFont,
@@ -495,9 +628,12 @@ class AppSettings {
       carouselEnabled: carouselEnabled ?? this.carouselEnabled,
       omnidirectionalSelection:
           omnidirectionalSelection ?? this.omnidirectionalSelection,
+      deleteInstantly: deleteInstantly ?? this.deleteInstantly,
       gestureZoneWidth: gestureZoneWidth ?? this.gestureZoneWidth,
       gestureZoneHeight: gestureZoneHeight ?? this.gestureZoneHeight,
       startVideosMuted: startVideosMuted ?? this.startVideosMuted,
+      videoSkipSeconds: videoSkipSeconds ?? this.videoSkipSeconds,
+      albumMosaicMode: albumMosaicMode ?? this.albumMosaicMode,
       slideshowIntervalSeconds:
           slideshowIntervalSeconds ?? this.slideshowIntervalSeconds,
       slideshowShuffle: slideshowShuffle ?? this.slideshowShuffle,

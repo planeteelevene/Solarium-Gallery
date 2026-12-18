@@ -100,6 +100,12 @@ class _FakeDeviceMediaService implements DeviceMediaService {
   Future<void> openAllFilesAccessSettings() async {}
 
   @override
+  Future<bool> canManageMedia() async => true;
+
+  @override
+  Future<void> requestManageMediaPermission() async {}
+
+  @override
   Future<void> openSettings() async {}
 
   @override

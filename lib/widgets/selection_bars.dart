@@ -169,7 +169,7 @@ class FloatingSelectionCountPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pillColor = palette.isDark
-        ? const Color(0xFF1D1927)
+        ? const Color(0xFF1B1B1E)
         : palette.elevated;
 
     return Row(
@@ -178,6 +178,7 @@ class FloatingSelectionCountPill extends StatelessWidget {
         ExpressiveTapScale(
           child: Material(
             color: pillColor,
+            clipBehavior: Clip.antiAlias,
             borderRadius: const BorderRadius.only(
               topLeft: Radius.circular(28),
               bottomLeft: Radius.circular(28),
@@ -186,6 +187,8 @@ class FloatingSelectionCountPill extends StatelessWidget {
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
+              hoverColor: Colors.transparent,
+              focusColor: Colors.transparent,
               onTap: onClose,
               child: SizedBox(
                 width: 48,
@@ -223,6 +226,7 @@ class FloatingSelectionCountPill extends StatelessWidget {
         ExpressiveTapScale(
           child: Material(
             color: pillColor,
+            clipBehavior: Clip.antiAlias,
             borderRadius: const BorderRadius.only(
               topLeft: Radius.circular(6),
               bottomLeft: Radius.circular(6),
@@ -231,6 +235,8 @@ class FloatingSelectionCountPill extends StatelessWidget {
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(22),
+              hoverColor: Colors.transparent,
+              focusColor: Colors.transparent,
               onTap: onToggleSelectAll,
               child: Container(
                 height: 44,
@@ -275,13 +281,9 @@ class AlbumSelectionActionBar extends StatelessWidget {
     required this.onCopy,
     required this.onShare,
     required this.onFavourite,
-    required this.onVault,
     required this.onRename,
     required this.onDelete,
     this.onRenameBatch,
-    this.onHide,
-    this.onExclude,
-    this.onPin,
   });
 
   final SolariumPalette palette;
@@ -290,17 +292,13 @@ class AlbumSelectionActionBar extends StatelessWidget {
   final VoidCallback onCopy;
   final VoidCallback onShare;
   final VoidCallback onFavourite;
-  final VoidCallback onVault;
   final VoidCallback onRename;
   final VoidCallback onDelete;
   final VoidCallback? onRenameBatch;
-  final VoidCallback? onHide;
-  final VoidCallback? onExclude;
-  final VoidCallback? onPin;
 
   @override
   Widget build(BuildContext context) {
-    final barColor = palette.isDark ? const Color(0xFF171320) : palette.card;
+    final barColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
 
     return _ExpressiveActionWrap(
       children: _segmentActionItems([
@@ -331,51 +329,21 @@ class AlbumSelectionActionBar extends StatelessWidget {
           color: palette.textPrimary,
           onTap: onShare,
         ),
-        if (onRenameBatch != null)
+        if (canRename || onRenameBatch != null)
           _BarActionItem(
             backgroundColor: barColor,
             icon: Icons.drive_file_rename_outline_rounded,
             label: 'Rename',
             color: palette.textPrimary,
-            onTap: onRenameBatch,
+            onTap: canRename ? onRename : onRenameBatch,
           ),
-        _BarActionItem(
-          backgroundColor: barColor,
-          icon: Icons.image_outlined,
-          label: 'Cover',
-          color: palette.textPrimary,
-          onTap: onFavourite,
-        ),
-        _BarActionItem(
-          backgroundColor: barColor,
-          icon: Icons.lock_outline_rounded,
-          label: 'Vault',
-          color: palette.textPrimary,
-          onTap: onVault,
-        ),
-        if (onHide != null)
+        if (canRename)
           _BarActionItem(
             backgroundColor: barColor,
-            icon: Icons.visibility_off_outlined,
-            label: 'Hide',
+            icon: Icons.image_outlined,
+            label: 'Cover',
             color: palette.textPrimary,
-            onTap: onHide,
-          ),
-        if (onExclude != null)
-          _BarActionItem(
-            backgroundColor: barColor,
-            icon: Icons.folder_off_outlined,
-            label: 'Exclude',
-            color: palette.textPrimary,
-            onTap: onExclude,
-          ),
-        if (onPin != null)
-          _BarActionItem(
-            backgroundColor: barColor,
-            icon: Icons.push_pin_outlined,
-            label: 'Pin',
-            color: palette.textPrimary,
-            onTap: onPin,
+            onTap: onFavourite,
           ),
         _BarActionItem(
           backgroundColor: const Color(0xFF4A2027),
@@ -409,7 +377,7 @@ class AlbumGroupSelectionActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final barColor = palette.isDark ? const Color(0xFF171320) : palette.card;
+    final barColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
     return _ExpressiveActionWrap(
       children: [
         _BarActionItem(
@@ -440,6 +408,7 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
     required this.hasPinned,
     required this.allPinned,
     required this.onCover,
+    this.onRename,
     required this.onPin,
     required this.onUnpin,
     required this.onHide,
@@ -453,6 +422,7 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
   final bool hasPinned;
   final bool allPinned;
   final VoidCallback onCover;
+  final VoidCallback? onRename;
   final VoidCallback onPin;
   final VoidCallback onUnpin;
   final VoidCallback onHide;
@@ -461,7 +431,7 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final barColor = palette.isDark ? const Color(0xFF171320) : palette.card;
+    final barColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
     final actionColor = enabled ? palette.textPrimary : palette.textSecondary;
     final actions = <_BarActionItem>[
       if (showCover)
@@ -471,6 +441,14 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
           label: 'Cover',
           color: actionColor,
           onTap: enabled ? onCover : null,
+        ),
+      if (showCover && onRename != null)
+        _BarActionItem(
+          backgroundColor: barColor,
+          icon: Icons.drive_file_rename_outline_rounded,
+          label: 'Rename',
+          color: actionColor,
+          onTap: enabled ? onRename : null,
         ),
       if (!allPinned)
         _BarActionItem(
@@ -577,9 +555,12 @@ class _BarActionItem extends StatelessWidget {
       child: Material(
         color: backgroundColor,
         elevation: 0,
+        clipBehavior: Clip.antiAlias,
         borderRadius: radius,
         child: InkWell(
           borderRadius: radius,
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
@@ -619,13 +600,14 @@ class TrashSelectionActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pillColor = palette.isDark ? const Color(0xFF171320) : palette.card;
+    final pillColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
 
     return _ExpressiveActionWrap(
       children: [
         ExpressiveTapScale(
           child: Material(
             color: pillColor,
+            clipBehavior: Clip.antiAlias,
             borderRadius: const BorderRadius.only(
               topLeft: Radius.circular(28),
               bottomLeft: Radius.circular(28),
@@ -634,6 +616,8 @@ class TrashSelectionActionBar extends StatelessWidget {
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
+              hoverColor: Colors.transparent,
+              focusColor: Colors.transparent,
               onTap: onRestore,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -666,6 +650,7 @@ class TrashSelectionActionBar extends StatelessWidget {
         ExpressiveTapScale(
           child: Material(
             color: pillColor,
+            clipBehavior: Clip.antiAlias,
             borderRadius: const BorderRadius.only(
               topLeft: Radius.circular(6),
               bottomLeft: Radius.circular(6),
@@ -674,6 +659,8 @@ class TrashSelectionActionBar extends StatelessWidget {
             ),
             child: InkWell(
               borderRadius: BorderRadius.circular(6),
+              hoverColor: Colors.transparent,
+              focusColor: Colors.transparent,
               onTap: onDeletePermanently,
               child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -747,7 +734,7 @@ class SelectionTileOverlay extends StatelessWidget {
                     ),
                     child: const Icon(
                       Icons.check_rounded,
-                      color: Color(0xFF150E26),
+                      color: Color(0xFF1B1B1E),
                       size: 13.5,
                     ),
                   )
@@ -770,64 +757,149 @@ class SelectionTileOverlay extends StatelessWidget {
   }
 }
 
+const solariumDialogRadius = 28.0;
+
+Future<bool> showSolariumConfirmDialog({
+  required BuildContext context,
+  required SolariumPalette palette,
+  required String title,
+  required String message,
+  String confirmLabel = 'Confirm',
+  String cancelLabel = 'Cancel',
+  bool isDestructive = false,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final colorScheme = Theme.of(dialogContext).colorScheme;
+      return AlertDialog(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(solariumDialogRadius),
+        ),
+        title: Text(
+          title,
+          style: TextStyle(
+            color: colorScheme.onSurface,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Text(
+          message,
+          style: TextStyle(
+            color: colorScheme.onSurfaceVariant,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.pop(dialogContext, false);
+            },
+            child: Text(
+              cancelLabel,
+              style: TextStyle(
+                color: colorScheme.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: isDestructive
+                  ? colorScheme.error
+                  : colorScheme.primary,
+              foregroundColor: isDestructive
+                  ? colorScheme.onError
+                  : colorScheme.onPrimary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+            ),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.pop(dialogContext, true);
+            },
+            child: Text(
+              confirmLabel,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed == true;
+}
+
+Future<void> showSolariumInfoDialog({
+  required BuildContext context,
+  required SolariumPalette palette,
+  required String title,
+  required String message,
+  String closeLabel = 'Close',
+}) async {
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      final colorScheme = Theme.of(dialogContext).colorScheme;
+      return AlertDialog(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(solariumDialogRadius),
+        ),
+        title: Text(
+          title,
+          style: TextStyle(
+            color: colorScheme.onSurface,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Text(
+          message,
+          style: TextStyle(
+            color: colorScheme.onSurfaceVariant,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(
+              closeLabel,
+              style: TextStyle(
+                color: colorScheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
 Future<bool> showSolariumDeleteConfirmation({
   required BuildContext context,
   required SolariumPalette palette,
   required String title,
   required String message,
   String confirmLabel = 'Delete',
-}) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      backgroundColor: palette.card,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
-      title: Text(
-        title,
-        style: TextStyle(
-          color: palette.textPrimary,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      content: Text(
-        message,
-        style: TextStyle(
-          color: palette.textSecondary,
-          fontSize: 13.5,
-          fontWeight: FontWeight.w600,
-          height: 1.4,
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text(
-            'Cancel',
-            style: TextStyle(
-              color: palette.textSecondary,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: _deleteCoral.withValues(alpha: 0.2),
-            foregroundColor: _deleteCoral,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-          ),
-          onPressed: () => Navigator.pop(context, true),
-          child: Text(
-            confirmLabel,
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ),
-      ],
-    ),
-  );
-  return confirmed == true;
-}
+}) => showSolariumConfirmDialog(
+  context: context,
+  palette: palette,
+  title: title,
+  message: message,
+  confirmLabel: confirmLabel,
+  isDestructive: true,
+);
 
 Future<String?> showSolariumRenameDialog({
   required BuildContext context,
@@ -882,14 +954,18 @@ class _SolariumRenameDialogState extends State<_SolariumRenameDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = widget.palette;
+    final colorScheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      backgroundColor: palette.card,
+      backgroundColor: colorScheme.surfaceContainerHigh,
+      surfaceTintColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(solariumDialogRadius),
+      ),
       title: Text(
         widget.title,
         style: TextStyle(
-          color: palette.textPrimary,
+          color: colorScheme.onSurface,
           fontWeight: FontWeight.w800,
         ),
       ),
@@ -923,14 +999,20 @@ class _SolariumRenameDialogState extends State<_SolariumRenameDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text('Cancel', style: TextStyle(color: palette.textSecondary)),
+          child: Text(
+            'Cancel',
+            style: TextStyle(
+              color: colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
-            backgroundColor: palette.accentPill,
-            foregroundColor: Colors.white,
+            backgroundColor: colorScheme.primary,
+            foregroundColor: colorScheme.onPrimary,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(20),
             ),
           ),
           onPressed: () {
@@ -1014,7 +1096,7 @@ class _SolariumBatchRenameDialogState
     final sampleCount = count > 3 ? 3 : count;
 
     return AlertDialog(
-      backgroundColor: palette.card,
+      backgroundColor: palette.menuSurface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       title: Text(
         'Mass Rename ($count items)',
@@ -1162,7 +1244,7 @@ Future<void> showSlideshowConfigSheet({
 }) async {
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: palette.card,
+    backgroundColor: palette.menuSurface,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),

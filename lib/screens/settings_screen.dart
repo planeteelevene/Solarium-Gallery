@@ -1,14 +1,20 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
+import '../widgets/animated_nav_icon.dart';
 import '../widgets/expressive_slider.dart';
+import '../widgets/features_dialog.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/solarium_logo.dart';
 import '../widgets/slideshow_setup_sheet.dart';
 import 'privacy_management_screen.dart';
+import 'solarium_wrapped_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -24,7 +30,8 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   late final TextEditingController _searchController;
   String _searchQuery = '';
@@ -32,6 +39,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.controller.refreshPermissionSnapshot();
     _searchQuery = widget.initialSearchQuery ?? '';
     _searchController = TextEditingController(text: _searchQuery);
     _scrollController.addListener(_handleScroll);
@@ -46,7 +55,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.controller.refreshPermissionSnapshot();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scrollController.removeListener(_handleScroll);
     _scrollController.dispose();
     _searchController.dispose();
@@ -170,7 +187,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.card,
+      backgroundColor: palette.menuSurface,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => _AccentPickerSheet(
@@ -190,7 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.card,
+      backgroundColor: palette.menuSurface,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => SafeArea(
@@ -247,12 +264,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
     GalleryController ctrl,
     SolariumPalette palette,
   ) async {
-    final topAlbums = [...ctrl.allAlbums]
+    final albums = ctrl.visibleAlbums.where((a) => a.sizeBytesMb > 0).toList()
       ..sort((a, b) => b.sizeBytesMb.compareTo(a.sizeBytesMb));
+    final totalMb = albums.fold<double>(0, (s, a) => s + a.sizeBytesMb);
+    final videoMb = albums
+        .where((a) => a.isVideoAlbum)
+        .fold<double>(0, (s, a) => s + a.sizeBytesMb);
+    final photoMb = totalMb - videoMb;
+    String fmt(double mb) => mb >= 1024
+        ? '${(mb / 1024).toStringAsFixed(1)} GB'
+        : '${mb.round()} MB';
+    final top = albums.take(6).toList();
+    final maxMb = top.isEmpty ? 1.0 : top.first.sizeBytesMb;
+
+    Widget stat(String label, String value, Color dot) => Expanded(
+      child: Row(
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  value,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                  ),
+                ),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        backgroundColor: palette.card,
         title: Text(
           'Storage Insights',
           style: TextStyle(
@@ -260,48 +323,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
             fontWeight: FontWeight.w800,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${ctrl.formattedTotalMediaCount} items · ${ctrl.totalSizeLabel} used',
-              style: TextStyle(
-                color: palette.accentSoftText,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 12),
-            ...topAlbums
-                .take(4)
-                .map(
-                  (a) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            a.title,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontWeight: FontWeight.w600,
-                            ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ctrl.totalSizeLabel,
+                  style: TextStyle(
+                    color: palette.accentSoftText,
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '${ctrl.formattedTotalMediaCount} items in your library',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (totalMb > 0) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      height: 10,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            flex: (photoMb * 100).round().clamp(1, 1 << 30),
+                            child: ColoredBox(color: palette.accent),
                           ),
+                          if (videoMb > 0)
+                            Expanded(
+                              flex: (videoMb * 100).round().clamp(1, 1 << 30),
+                              child: ColoredBox(color: palette.accentSoftText),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      stat('Photos', fmt(photoMb), palette.accent),
+                      stat('Videos', fmt(videoMb), palette.accentSoftText),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'LARGEST FOLDERS',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 11.5,
+                      letterSpacing: 0.8,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ] else
+                  Text(
+                    'No size data yet.',
+                    style: TextStyle(color: palette.textSecondary),
+                  ),
+                for (final a in top)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                a.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${a.displaySize} · ${(a.sizeBytesMb / totalMb * 100).round()}%',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          a.displaySize,
-                          style: TextStyle(
-                            color: palette.textSecondary,
-                            fontWeight: FontWeight.w700,
+                        const SizedBox(height: 5),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: a.sizeBytesMb / maxMb,
+                            minHeight: 6,
+                            color: palette.accent,
+                            backgroundColor: palette.pill,
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
-          ],
+              ],
+            ),
+          ),
         ),
         actions: [
           TextButton(
@@ -320,142 +453,823 @@ class _SettingsScreenState extends State<SettingsScreen> {
     GalleryController ctrl,
     SolariumPalette palette,
   ) async {
-    final sorted = [...ctrl.allAlbums]
-      ..sort((a, b) => b.displayItemCount.compareTo(a.displayItemCount));
-    final topAlbum = sorted.isNotEmpty ? sorted.first : null;
-    final topLine = topAlbum != null
-        ? '• Top album: ${topAlbum.title} (${topAlbum.formattedCount} items)\n'
-        : '';
-    final activeMonth = topAlbum != null && topAlbum.latestDate.isNotEmpty
-        ? topAlbum.latestDate
-        : 'Recent';
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SolariumWrappedScreen(controller: ctrl),
+      ),
+    );
+  }
 
-    await showDialog<void>(
+  Future<void> _showGreyColorPicker(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    final initial = ctrl.settings.surfaceGreyColor ?? const Color(0xFF1E1E24);
+    final initialHsl = HSLColor.fromColor(initial);
+    // Lightness mapped between 0.05 (deep charcoal) and 0.62 (soft light grey)
+    double lightness = initialHsl.lightness.clamp(0.05, 0.62);
+    // Undertone: -1.0 (cool steel blue-grey) .. 0.0 (pure neutral) .. +1.0 (warm taupe)
+    double undertone = 0.0;
+    if (initialHsl.saturation > 0.02) {
+      final h = initialHsl.hue;
+      undertone = (h >= 160 && h <= 270) ? -0.55 : 0.55;
+    }
+
+    Color computeGrey(double l, double tone) {
+      final sat = (tone.abs() * 0.16).clamp(0.0, 0.16);
+      final hue = tone < 0 ? 225.0 : 28.0;
+      return HSLColor.fromAHSL(1.0, hue, sat, l.clamp(0.05, 0.62)).toColor();
+    }
+
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: palette.card,
-        title: Row(
-          children: [
-            Icon(Icons.auto_awesome_rounded, color: palette.accentSoftText),
-            const SizedBox(width: 8),
-            Text(
-              'Solarium Wrapped',
+      backgroundColor: palette.menuSurface,
+      showDragHandle: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          final selected = computeGrey(lightness, undertone);
+          final hex =
+              '#${selected.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+          final shadeFrac = ((lightness - 0.05) / (0.62 - 0.05)).clamp(
+            0.0,
+            1.0,
+          );
+          final toneFrac = ((undertone + 1.0) / 2.0).clamp(0.0, 1.0);
+
+          void updateShade(double localX, double width) {
+            if (width <= 0) return;
+            final t = (localX / width).clamp(0.0, 1.0);
+            setSheetState(() {
+              lightness = 0.05 + t * (0.62 - 0.05);
+            });
+            ctrl.setSurfaceGreyColor(computeGrey(lightness, undertone));
+          }
+
+          void updateTone(double localX, double width) {
+            if (width <= 0) return;
+            final t = (localX / width).clamp(0.0, 1.0);
+            setSheetState(() {
+              undertone = -1.0 + t * 2.0;
+            });
+            ctrl.setSurfaceGreyColor(computeGrey(lightness, undertone));
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              4,
+              20,
+              24 + MediaQuery.paddingOf(sheetCtx).bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: selected,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: palette.border, width: 1.5),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            SolariumStrings.tr('grey_colour'),
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            hex,
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        ctrl.setSurfaceGreyColor(null);
+                        Navigator.pop(sheetCtx);
+                      },
+                      child: Text(
+                        'Reset',
+                        style: TextStyle(color: palette.accentSoftText),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Shade (Dark to Light)',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final w = constraints.maxWidth;
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => updateShade(d.localPosition.dx, w),
+                      onHorizontalDragStart: (d) =>
+                          updateShade(d.localPosition.dx, w),
+                      onHorizontalDragUpdate: (d) =>
+                          updateShade(d.localPosition.dx, w),
+                      child: SizedBox(
+                        height: 44,
+                        width: w,
+                        child: Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            Container(
+                              height: 28,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: palette.border),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    computeGrey(0.05, undertone),
+                                    computeGrey(0.20, undertone),
+                                    computeGrey(0.40, undertone),
+                                    computeGrey(0.62, undertone),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: (shadeFrac * (w - 30)).clamp(0.0, w - 30),
+                              child: Container(
+                                width: 30,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  color: selected,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2.5,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.4,
+                                      ),
+                                      blurRadius: 6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  'Undertone (Cool · Neutral · Warm)',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final w = constraints.maxWidth;
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapDown: (d) => updateTone(d.localPosition.dx, w),
+                      onHorizontalDragStart: (d) =>
+                          updateTone(d.localPosition.dx, w),
+                      onHorizontalDragUpdate: (d) =>
+                          updateTone(d.localPosition.dx, w),
+                      child: SizedBox(
+                        height: 44,
+                        width: w,
+                        child: Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            Container(
+                              height: 24,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(color: palette.border),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    computeGrey(lightness, -1.0),
+                                    computeGrey(lightness, 0.0),
+                                    computeGrey(lightness, 1.0),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: (toneFrac * (w - 28)).clamp(0.0, w - 28),
+                              child: Container(
+                                width: 28,
+                                height: 28,
+                                decoration: BoxDecoration(
+                                  color: selected,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: Colors.white,
+                                    width: 2.5,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.4,
+                                      ),
+                                      blurRadius: 6,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<Directory?> _pickBackupFolderDialog(
+    GalleryController ctrl,
+    SolariumPalette palette, {
+    Directory? initialDir,
+  }) async {
+    final roots = await ctrl.getAvailableBackupRoots();
+    final savedPath = ctrl.settings.autoCopyFolder?.trim();
+    Directory currentDir =
+        initialDir ??
+        (savedPath != null && savedPath.isNotEmpty
+            ? Directory(savedPath)
+            : await ctrl.getDesignatedSolariumFolder());
+    if (!await currentDir.exists()) {
+      currentDir = await ctrl.getDesignatedSolariumFolder();
+    }
+    if (!mounted) return null;
+
+    Future<List<Directory>> listSubdirs(Directory dir) async {
+      final dirs = <Directory>[];
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          if (entity is Directory) {
+            final name = entity.uri.pathSegments
+                .where((s) => s.isNotEmpty)
+                .lastOrNull;
+            if (name != null && !name.startsWith('.')) {
+              dirs.add(entity);
+            }
+          }
+        }
+        dirs.sort(
+          (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+        );
+      } catch (_) {}
+      return dirs;
+    }
+
+    List<Directory> subdirs = await listSubdirs(currentDir);
+    if (!mounted) return null;
+
+    return showDialog<Directory>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: Text(
+              'Choose backup folder',
               style: TextStyle(
                 color: palette.textPrimary,
                 fontWeight: FontWeight.w800,
               ),
             ),
-          ],
-        ),
-        content: Text(
-          'Your photos & videos summary:\n\n'
-          '$topLine'
-          '• Most recent activity: $activeMonth\n'
-          '• Total collection: ${ctrl.formattedTotalMediaCount} items across ${ctrl.allAlbums.length} albums',
-          style: TextStyle(
-            color: palette.textSecondary,
-            height: 1.45,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Done',
-              style: TextStyle(color: palette.accentSoftText),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 360,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.pill,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.arrow_upward_rounded,
+                            size: 18,
+                            color: palette.textPrimary,
+                          ),
+                          tooltip: 'Parent folder',
+                          onPressed: () async {
+                            final parent = currentDir.parent;
+                            if (parent.path == currentDir.path) return;
+                            final next = await listSubdirs(parent);
+                            setDialogState(() {
+                              currentDir = parent;
+                              subdirs = next;
+                            });
+                          },
+                        ),
+                        Expanded(
+                          child: Text(
+                            currentDir.path,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final root in roots)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              backgroundColor: palette.pill,
+                              label: Text(
+                                root.uri.pathSegments
+                                        .where((s) => s.isNotEmpty)
+                                        .lastOrNull ??
+                                    root.path,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final next = await listSubdirs(root);
+                                setDialogState(() {
+                                  currentDir = root;
+                                  subdirs = next;
+                                });
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: subdirs.isEmpty
+                        ? Center(
+                            child: Text(
+                              'No subfolders here',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: subdirs.length,
+                            itemBuilder: (_, idx) {
+                              final sub = subdirs[idx];
+                              final name =
+                                  sub.uri.pathSegments
+                                      .where((s) => s.isNotEmpty)
+                                      .lastOrNull ??
+                                  sub.path;
+                              return ListTile(
+                                dense: true,
+                                leading: Icon(
+                                  Icons.folder_rounded,
+                                  color: palette.accentSoftText,
+                                  size: 20,
+                                ),
+                                title: Text(
+                                  name,
+                                  style: TextStyle(
+                                    color: palette.textPrimary,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                onTap: () async {
+                                  final next = await listSubdirs(sub);
+                                  setDialogState(() {
+                                    currentDir = sub;
+                                    subdirs = next;
+                                  });
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            actions: [
+              TextButton(
+                onPressed: () async {
+                  try {
+                    final target = Directory(
+                      '${currentDir.path}/Solarium Gallery',
+                    );
+                    if (!await target.exists()) {
+                      await target.create(recursive: true);
+                    }
+                    final next = await listSubdirs(target);
+                    setDialogState(() {
+                      currentDir = target;
+                      subdirs = next;
+                    });
+                  } catch (_) {
+                    if (mounted) {
+                      _showSnack('Cannot create folder in this location');
+                    }
+                  }
+                },
+                child: Text(
+                  '+ Solarium Gallery',
+                  style: TextStyle(color: palette.accentSoftText),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: Text(
+                  'Cancel',
+                  style: TextStyle(color: palette.textSecondary),
+                ),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: palette.accentPill,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => Navigator.pop(dialogCtx, currentDir),
+                child: const Text('Use folder'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
-  Future<void> _showExportJsonDialog(
+  /// Backups write/read plain files in shared storage, which Android only
+  /// allows with "All files access". Returns true when it is granted.
+  Future<bool> _ensureBackupAccess(
     GalleryController ctrl,
     SolariumPalette palette,
   ) async {
-    final jsonText = ctrl.exportSettingsJson();
-    await showDialog<void>(
+    await ctrl.refreshPermissionSnapshot();
+    if (ctrl.permissions.fullStorageAccess) return true;
+    if (!mounted) return false;
+    final open = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: palette.card,
+      builder: (dialogCtx) => AlertDialog(
         title: Text(
-          'Exported Solarium JSON',
+          'Allow file access',
           style: TextStyle(
             color: palette.textPrimary,
             fontWeight: FontWeight.w800,
           ),
         ),
-        content: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: palette.pill,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: SingleChildScrollView(
-            child: Text(
-              jsonText,
-              style: TextStyle(
-                color: palette.textSecondary,
-                fontFamily: 'monospace',
-                fontSize: 11.5,
-              ),
-            ),
-          ),
+        content: Text(
+          'To save and restore backups in a folder, Solarium Gallery needs '
+          '"All files access". Turn it on in the next screen, then come back '
+          'and try again.',
+          style: TextStyle(color: palette.textSecondary, height: 1.4),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogCtx, false),
             child: Text(
-              'Close',
-              style: TextStyle(color: palette.accentSoftText),
+              'Cancel',
+              style: TextStyle(color: palette.textSecondary),
             ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Open settings'),
           ),
         ],
       ),
     );
+    if (open == true) await ctrl.openAllFilesAccessSettings();
+    return false;
   }
 
-  Future<void> _showAboutFeaturesDialog(SolariumPalette palette) async {
-    await showDialog<void>(
+  Future<void> _exportJsonDirectly(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    if (!await _ensureBackupAccess(ctrl, palette)) return;
+    final picked = await _pickBackupFolderDialog(ctrl, palette);
+    if (picked == null || !mounted) return;
+    await ctrl.setBackupFolder(picked.path);
+    final savedPath = await ctrl.exportBackupToDesignatedFolder(
+      folderPath: picked.path,
+    );
+    if (!mounted) return;
+    _showSnack(
+      savedPath != null
+          ? 'Backup saved to $savedPath'
+          : 'Failed to save backup file',
+    );
+  }
+
+  Future<File?> _pickJsonBackupFileDialog(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    final roots = await ctrl.getAvailableBackupRoots();
+    final savedPath = ctrl.settings.autoCopyFolder?.trim();
+    Directory currentDir = (savedPath != null && savedPath.isNotEmpty)
+        ? Directory(savedPath)
+        : await ctrl.getDesignatedSolariumFolder();
+    if (!await currentDir.exists()) {
+      currentDir = await ctrl.getDesignatedSolariumFolder();
+    }
+    if (!mounted) return null;
+
+    Future<(List<Directory>, List<File>)> listEntries(Directory dir) async {
+      final dirs = <Directory>[];
+      final jsonFiles = <File>[];
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          final name = entity.uri.pathSegments
+              .where((s) => s.isNotEmpty)
+              .lastOrNull;
+          if (name == null || name.startsWith('.')) continue;
+          if (entity is Directory) {
+            dirs.add(entity);
+          } else if (entity is File && name.toLowerCase().endsWith('.json')) {
+            jsonFiles.add(entity);
+          }
+        }
+        dirs.sort(
+          (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+        );
+        jsonFiles.sort(
+          (a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()),
+        );
+      } catch (_) {}
+      return (dirs, jsonFiles);
+    }
+
+    var (subdirs, jsonFiles) = await listEntries(currentDir);
+    if (!mounted) return null;
+
+    return showDialog<File>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: palette.card,
-        title: Row(
-          children: [
-            const SolariumLogo(size: 34),
-            const SizedBox(width: 12),
-            Text(
-              'Solarium Gallery',
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final totalCount = jsonFiles.length + subdirs.length;
+          return AlertDialog(
+            title: Text(
+              'Select JSON backup file',
               style: TextStyle(
                 color: palette.textPrimary,
                 fontWeight: FontWeight.w800,
               ),
             ),
-          ],
-        ),
-        content: Text(
-          'Version 1.0.0\n\n'
-          '• Expressive dark & AMOLED themes\n'
-          '• Pinch-to-zoom 2x–12x mosaic grids\n'
-          '• Fast slideshow & media badge overlays\n'
-          '• JSON settings & layout export/restore',
-          style: TextStyle(
-            color: palette.textSecondary,
-            height: 1.5,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('OK', style: TextStyle(color: palette.accentSoftText)),
-          ),
-        ],
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 360,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.pill,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.arrow_upward_rounded,
+                            size: 18,
+                            color: palette.textPrimary,
+                          ),
+                          tooltip: 'Parent folder',
+                          onPressed: () async {
+                            final parent = currentDir.parent;
+                            if (parent.path == currentDir.path) return;
+                            final (nextDirs, nextFiles) = await listEntries(
+                              parent,
+                            );
+                            setDialogState(() {
+                              currentDir = parent;
+                              subdirs = nextDirs;
+                              jsonFiles = nextFiles;
+                            });
+                          },
+                        ),
+                        Expanded(
+                          child: Text(
+                            currentDir.path,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final root in roots)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              backgroundColor: palette.pill,
+                              label: Text(
+                                root.uri.pathSegments
+                                        .where((s) => s.isNotEmpty)
+                                        .lastOrNull ??
+                                    root.path,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: () async {
+                                final (nextDirs, nextFiles) = await listEntries(
+                                  root,
+                                );
+                                setDialogState(() {
+                                  currentDir = root;
+                                  subdirs = nextDirs;
+                                  jsonFiles = nextFiles;
+                                });
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: totalCount == 0
+                        ? Center(
+                            child: Text(
+                              'No JSON backup files or subfolders here',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: totalCount,
+                            itemBuilder: (_, idx) {
+                              if (idx < jsonFiles.length) {
+                                final file = jsonFiles[idx];
+                                final name =
+                                    file.uri.pathSegments
+                                        .where((s) => s.isNotEmpty)
+                                        .lastOrNull ??
+                                    file.path;
+                                return ListTile(
+                                  dense: true,
+                                  leading: Icon(
+                                    Icons.description_outlined,
+                                    color: palette.accentSoftText,
+                                    size: 20,
+                                  ),
+                                  title: Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  onTap: () => Navigator.pop(dialogCtx, file),
+                                );
+                              }
+                              final sub = subdirs[idx - jsonFiles.length];
+                              final name =
+                                  sub.uri.pathSegments
+                                      .where((s) => s.isNotEmpty)
+                                      .lastOrNull ??
+                                  sub.path;
+                              return ListTile(
+                                dense: true,
+                                leading: Icon(
+                                  Icons.folder_rounded,
+                                  color: palette.textSecondary,
+                                  size: 20,
+                                ),
+                                title: Text(
+                                  name,
+                                  style: TextStyle(
+                                    color: palette.textPrimary,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                onTap: () async {
+                                  final (nextDirs, nextFiles) =
+                                      await listEntries(sub);
+                                  setDialogState(() {
+                                    currentDir = sub;
+                                    subdirs = nextDirs;
+                                    jsonFiles = nextFiles;
+                                  });
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: Text(
+                  'Cancel',
+                  style: TextStyle(color: palette.textSecondary),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
+
+  Future<void> _importJsonDirectly(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    if (!await _ensureBackupAccess(ctrl, palette)) return;
+    final pickedFile = await _pickJsonBackupFileDialog(ctrl, palette);
+    if (pickedFile == null || !mounted) return;
+    await ctrl.setBackupFolder(pickedFile.parent.path);
+    final ok = await ctrl.importBackupFromFile(pickedFile);
+    if (!mounted) return;
+    _showSnack(
+      ok ? 'Settings & layout imported' : 'Failed to parse JSON backup file',
+    );
+  }
+
+  Future<void> _showAboutFeaturesDialog(SolariumPalette palette) =>
+      showSolariumFeaturesDialog(context, palette);
 
   bool _matchesQuery(String section, List<String> terms) {
     final q = _searchQuery.trim().toLowerCase();
@@ -568,18 +1382,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: ctrl.setAmoledPitchBlack,
             ),
           if (_matchesQuery('Appearance & Grid', [
-            'Material You Dynamic Styling',
-            'dynamic tonal palette',
+            'Grey surface colour',
+            'grey',
+            'gray',
+            'surface',
+            'background',
           ]))
-            _SwitchSettingsRow(
+            _ChevronSettingsRow(
               palette: palette,
-              icon: Icons.auto_awesome_outlined,
-              title: 'Material You Dynamic Styling',
-              subtitle: settings.materialYouDynamic
-                  ? 'Active · Dynamic tonal palette'
-                  : 'Inactive · Classic dark theme design',
-              value: settings.materialYouDynamic,
-              onChanged: ctrl.setMaterialYouDynamic,
+              icon: Icons.palette_outlined,
+              title: SolariumStrings.tr('grey_colour'),
+              subtitle: settings.surfaceGreyColor == null
+                  ? 'Default · Classic slate grey'
+                  : '#${settings.surfaceGreyColor!.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+              onTap: () => _showGreyColorPicker(ctrl, palette),
             ),
           if (_matchesQuery('Appearance & Grid', [
             'Font Style',
@@ -751,21 +1567,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _ChevronSettingsRow(
               palette: palette,
               icon: Icons.language_rounded,
-              title: 'App Language',
+              title: SolariumStrings.tr('app_language'),
               subtitle: settings.appLanguage,
               onTap: () => _showChoiceSheet(
                 palette: palette,
-                title: 'App Language',
-                options: const [
+                title: SolariumStrings.tr('app_language'),
+                options: <String>[
                   'English (UK)',
                   'English (US)',
                   'French',
                   'Spanish',
                   'Japanese',
+                  if (ctrl.customLanguageName != null)
+                    'Custom: ${ctrl.customLanguageName}',
                 ],
                 current: settings.appLanguage,
                 onSelected: ctrl.setAppLanguage,
               ),
+            ),
+          if (_matchesQuery('Language', [
+            'Upload language',
+            'JSON',
+            'custom language',
+          ]))
+            _ActionPillSettingsRow(
+              palette: palette,
+              icon: Icons.translate_rounded,
+              title: SolariumStrings.tr('upload_language'),
+              subtitle: ctrl.customLanguageName == null
+                  ? 'Choose a .json translation file'
+                  : 'Loaded: ${ctrl.customLanguageName}',
+              buttonLabel: 'Choose file',
+              onPressed: () async {
+                final file = await _pickJsonBackupFileDialog(ctrl, palette);
+                if (file == null || !mounted) return;
+                final ok = await ctrl.importLanguagePackFile(file);
+                if (!mounted) return;
+                _showSnack(
+                  ok ? 'Language pack applied' : 'Invalid language JSON file',
+                );
+              },
             ),
         ];
 
@@ -784,14 +1625,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: ctrl.setAutoPlayVideos,
             ),
           if (_matchesQuery('Viewer & Playback', [
-            'Samsung-style Carousel',
+            'Carousel scrubber',
+            'Samsung-style carousel',
             'scrubber',
             'carousel strip',
           ]))
             _SwitchSettingsRow(
               palette: palette,
               icon: Icons.view_carousel_outlined,
-              title: 'Samsung-style Carousel',
+              title: 'Carousel scrubber',
               subtitle: 'Continuous bottom scrubber when swiping media',
               value: settings.carouselEnabled,
               onChanged: ctrl.setCarouselEnabled,
@@ -810,6 +1652,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : 'Off · long-press selects only the touched item',
               value: settings.omnidirectionalSelection,
               onChanged: ctrl.setOmnidirectionalSelection,
+            ),
+          if (_matchesQuery('Viewer & Playback', [
+            'Delete instantly',
+            'delete',
+            'prompt',
+            'confirm',
+          ]))
+            _SwitchSettingsRow(
+              palette: palette,
+              icon: Icons.delete_sweep_outlined,
+              title: 'Delete instantly',
+              subtitle: settings.deleteInstantly
+                  ? 'Delete items and folders immediately without asking'
+                  : 'Ask for confirmation before deleting',
+              value: settings.deleteInstantly,
+              onChanged: ctrl.setDeleteInstantly,
             ),
           if (_matchesQuery('Viewer & Playback', [
             'Gesture Zone Width',
@@ -847,6 +1705,89 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : 'Videos open with sound on',
               value: settings.startVideosMuted,
               onChanged: ctrl.setStartVideosMuted,
+            ),
+          if (_matchesQuery('Viewer & Playback', [
+            'Video Skip Interval',
+            'rewind',
+            'fast forward',
+            'seek',
+            '${settings.videoSkipSeconds}s',
+          ]))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.fast_forward_rounded,
+                        size: 20,
+                        color: palette.accentSoftText,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Video Skip Interval',
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${settings.videoSkipSeconds} second${settings.videoSkipSeconds == 1 ? '' : 's'} per rewind / fast-forward',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _StepperCircleButton(
+                        icon: Icons.remove_rounded,
+                        palette: palette,
+                        onTap: () => ctrl.setVideoSkipSeconds(
+                          settings.videoSkipSeconds - 1,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 32,
+                        child: Text(
+                          '${settings.videoSkipSeconds}s',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      _StepperCircleButton(
+                        icon: Icons.add_rounded,
+                        palette: palette,
+                        onTap: () => ctrl.setVideoSkipSeconds(
+                          settings.videoSkipSeconds + 1,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  ExpressiveColumnsSlider(
+                    value: settings.videoSkipSeconds.clamp(1, 10),
+                    min: 1,
+                    max: 10,
+                    palette: palette,
+                    onChanged: ctrl.setVideoSkipSeconds,
+                  ),
+                ],
+              ),
             ),
         ];
 
@@ -1011,50 +1952,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         final permissionsAndDirRows = <Widget>[
           if (_matchesQuery('Permissions & Directories', [
-            'Media Access',
-            'photos',
-            'videos',
-            'permission',
-          ]))
-            _ActionPillSettingsRow(
-              palette: palette,
-              icon: Icons.photo_library_outlined,
-              title: 'Media Library Access',
-              subtitle: ctrl.permissions.hasMediaAccess
-                  ? (ctrl.isLimitedAccess
-                        ? 'Limited access granted'
-                        : 'Full media library access granted')
-                  : 'Permission required to read device albums',
-              buttonLabel: ctrl.permissions.hasMediaAccess ? 'Manage' : 'Grant',
-              onPressed: () async {
-                if (ctrl.permissions.hasMediaAccess) {
-                  await ctrl.openPermissionSettings();
-                } else {
-                  await ctrl.loadDeviceMedia(forcePermissionPrompt: true);
-                }
-              },
-            ),
-          if (_matchesQuery('Permissions & Directories', [
-            'Full Storage Access',
-            'All files access',
-            'delete files',
-            'directories',
-          ]))
-            _ActionPillSettingsRow(
-              palette: palette,
-              icon: Icons.sd_storage_outlined,
-              title: 'Full Storage Access',
-              subtitle: ctrl.permissions.fullStorageAccess
-                  ? 'Granted · Clean file & directory deletion enabled'
-                  : 'Allow all files access for direct folder & file cleanup',
-              buttonLabel: ctrl.permissions.fullStorageAccess
-                  ? 'Granted'
-                  : 'Allow',
-              onPressed: () async {
-                await ctrl.openAllFilesAccessSettings();
-              },
-            ),
-          if (_matchesQuery('Permissions & Directories', [
             'Show Hidden Items',
             'hidden',
             'private',
@@ -1096,10 +1993,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
           if (_matchesQuery('Permissions & Directories', [
+            'Media Management Permission',
+            'media management',
+            'manage media',
+            'move photos',
+            'no prompt',
+          ]))
+            _ActionPillSettingsRow(
+              palette: palette,
+              icon: Icons.perm_media_outlined,
+              title: 'Media Management',
+              subtitle:
+                  (ctrl.permissions.manageMediaGranted ||
+                      ctrl.permissions.fullStorageAccess)
+                  ? 'Granted · Move photos & videos without system prompts'
+                  : 'Allow moving & modifying media without extra system prompts',
+              buttonLabel:
+                  (ctrl.permissions.manageMediaGranted ||
+                      ctrl.permissions.fullStorageAccess)
+                  ? 'Granted'
+                  : 'Allow',
+              onPressed: () async {
+                await ctrl.openManageMediaSettings();
+                if (mounted) {
+                  final granted =
+                      ctrl.permissions.manageMediaGranted ||
+                      ctrl.permissions.fullStorageAccess;
+                  if (granted) {
+                    _showSnack('Media management permission granted');
+                  }
+                }
+              },
+            ),
+          if (_matchesQuery('Permissions & Directories', [
             'Discover Device Directories',
             'directory discovery',
             'scan folders',
-            'full-device',
+            'refresh media',
           ]))
             _ActionPillSettingsRow(
               palette: palette,
@@ -1107,106 +2037,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Discover Device Directories',
               subtitle: ctrl.isDiscoveringDirectories
                   ? 'Scanning device storage...'
-                  : (ctrl.discoveredDirectories.isEmpty
-                        ? 'Scan storage for all media folders & directories'
-                        : '${ctrl.discoveredDirectories.length} directories discovered'),
+                  : 'Scan storage and refresh media folders',
               buttonLabel: ctrl.isDiscoveringDirectories
                   ? 'Scanning...'
                   : 'Scan',
-              onPressed: () {
-                if (!ctrl.isDiscoveringDirectories) {
-                  ctrl.discoverDeviceDirectories();
+              onPressed: () async {
+                if (ctrl.isDiscoveringDirectories) return;
+                await ctrl.loadDeviceMedia();
+                if (mounted) {
+                  _showSnack(
+                    'Media refreshed (${ctrl.allAlbums.length} folders)',
+                  );
                 }
               },
             ),
-          ...ctrl.discoveredDirectories
-              .where(
-                (d) => _matchesQuery('Permissions & Directories', [
-                  d.name,
-                  d.path,
-                  'directory',
-                  'directory discovery',
-                  'discover',
-                  'folder',
-                ]),
-              )
-              .map(
-                (dir) => Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      _SettingsIconBox(
-                        icon: Icons.folder_outlined,
-                        palette: palette,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              dir.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              '${dir.mediaCount} files · ${dir.path}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete directory',
-                        onPressed: () async {
-                          final confirmed = await showSolariumDeleteConfirmation(
-                            context: context,
-                            palette: palette,
-                            title: 'Delete directory?',
-                            message:
-                                'Delete "${dir.name}" and its contents from storage? This cannot be undone.',
-                          );
-                          if (!confirmed) return;
-                          final ok = await ctrl.deleteDirectoryPath(dir.path);
-                          if (mounted) {
-                            _showSnack(
-                              ok ? 'Deleted ${dir.name}' : 'Full storage access needed to delete directory',
-                            );
-                          }
-                        },
-                        icon: const Icon(
-                          Icons.delete_outline_rounded,
-                          color: Color(0xFFFF8A80),
-                          size: 19,
-                        ),
-                      ),
-                      Switch(
-                        value: !dir.isExcluded,
-                        onChanged: (_) =>
-                            ctrl.toggleDirectoryExcluded(dir.path),
-                        activeThumbColor: Colors.white,
-                        activeTrackColor: palette.sliderActive,
-                        inactiveThumbColor: palette.textSecondary,
-                        inactiveTrackColor: palette.elevated,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
         ];
 
         final storageRows = <Widget>[
@@ -1325,11 +2169,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.folder_outlined,
               title: 'Auto-copy to a folder',
               subtitle: settings.autoCopyEnabled
-                  ? (settings.autoCopyFolder ?? '/Storage/SolariumBackup')
+                  ? (settings.autoCopyFolder ?? 'Solarium Gallery')
                   : 'Off',
-              onTap: () {
-                ctrl.enableAutoCopy('/Storage/SolariumBackup');
-                _showSnack('Auto-copy set to /Storage/SolariumBackup');
+              onTap: () async {
+                if (!await _ensureBackupAccess(ctrl, palette)) return;
+                final picked = await _pickBackupFolderDialog(ctrl, palette);
+                if (picked == null) return;
+                final ok = await ctrl.enableAutoCopy(picked.path);
+                if (mounted) {
+                  _showSnack(
+                    ok
+                        ? 'Auto-copy enabled (${picked.path})'
+                        : 'Could not write to ${picked.path}',
+                  );
+                }
               },
             ),
           if (_matchesQuery('Backup & Restore', [
@@ -1340,10 +2193,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               palette: palette,
               icon: Icons.cloud_upload_outlined,
               title: 'Save a copy now',
-              subtitle:
-                  'Overwrites that exact single backup file in the folder',
+              subtitle: 'Saves a JSON backup of your settings & layout',
               buttonLabel: 'Save',
-              onPressed: () => _showSnack('Backup copy saved successfully'),
+              onPressed: () async {
+                if (!await _ensureBackupAccess(ctrl, palette)) return;
+                final path = await ctrl.exportBackupToDesignatedFolder();
+                if (mounted) {
+                  _showSnack(
+                    path != null
+                        ? 'Backup saved to $path'
+                        : 'Could not save backup copy',
+                  );
+                }
+              },
             ),
           if (_matchesQuery('Backup & Restore', [
             'Turn off auto-copy',
@@ -1371,7 +2233,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Export settings & layout',
               subtitle: 'Save theme, fonts, album groups, order, pins & favourites to JSON',
               buttonLabel: 'Export',
-              onPressed: () => _showExportJsonDialog(ctrl, palette),
+              onPressed: () => _exportJsonDirectly(ctrl, palette),
+            ),
+          if (_matchesQuery('Backup & Restore', [
+            'Import settings & layout',
+            'JSON',
+            'import',
+            'restore',
+          ]))
+            _ActionPillSettingsRow(
+              palette: palette,
+              icon: Icons.file_download_outlined,
+              title: 'Import settings & layout',
+              subtitle: 'Pick a JSON backup file from storage to restore',
+              buttonLabel: 'Import',
+              onPressed: () => _importJsonDirectly(ctrl, palette),
             ),
           if (_matchesQuery('Backup & Restore', [
             'Restore from a copy',
@@ -1382,11 +2258,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
               palette: palette,
               icon: Icons.cloud_download_outlined,
               title: 'Restore from a copy',
-              subtitle: 'Restore settings & layout from a previously exported Solarium .json file',
+              subtitle: 'Restore settings & layout from your saved backup file',
               buttonLabel: 'Restore',
-              onPressed: () {
-                ctrl.restoreDefaultLayout();
-                _showSnack('Settings & layout restored');
+              onPressed: () async {
+                if (!await _ensureBackupAccess(ctrl, palette)) return;
+                final ok = await ctrl.restoreFromSavedBackupFile();
+                if (!mounted) return;
+                if (ok) {
+                  _showSnack('Settings & layout restored from backup');
+                } else {
+                  await _importJsonDirectly(ctrl, palette);
+                }
               },
             ),
         ];
@@ -1703,7 +2585,7 @@ class _AccentPickerSheetState extends State<_AccentPickerSheet> {
   late HSVColor _hsv;
   late final TextEditingController _hexController;
   final GlobalKey _spectrumKey = GlobalKey();
-  bool _showSpectrum = false;
+  bool _showSpectrum = true;
 
   @override
   void initState() {
@@ -1934,11 +2816,27 @@ class _SaturationValuePainter extends CustomPainter {
       oldDelegate.hue != hue;
 }
 
-class _NavigationOrderCard extends StatelessWidget {
+class _NavigationOrderCard extends StatefulWidget {
   const _NavigationOrderCard({required this.palette, required this.controller});
 
   final SolariumPalette palette;
   final GalleryController controller;
+
+  @override
+  State<_NavigationOrderCard> createState() => _NavigationOrderCardState();
+}
+
+class _NavigationOrderCardState extends State<_NavigationOrderCard> {
+  final Map<MainNavTab, int> _tapTokens = <MainNavTab, int>{};
+
+  NavIconMotionKind _motionKind(MainNavTab tab) => switch (tab) {
+    MainNavTab.trash => NavIconMotionKind.trash,
+    MainNavTab.highlights => NavIconMotionKind.sparkle,
+    MainNavTab.explore => NavIconMotionKind.planet,
+    MainNavTab.albums => NavIconMotionKind.folder,
+    MainNavTab.favourites => NavIconMotionKind.heart,
+    MainNavTab.vault => NavIconMotionKind.vault,
+  };
 
   String _label(MainNavTab tab) => switch (tab) {
     MainNavTab.trash => 'Trash',
@@ -1960,16 +2858,16 @@ class _NavigationOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final order = controller.settings.navigationOrder;
+    final order = widget.controller.settings.navigationOrder;
     return _SettingsGroupCard(
-      palette: palette,
+      palette: widget.palette,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
           child: Text(
             'Drag destinations to reorder the bottom navigation bar',
             style: TextStyle(
-              color: palette.textSecondary,
+              color: widget.palette.textSecondary,
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
             ),
@@ -1983,26 +2881,49 @@ class _NavigationOrderCard extends StatelessWidget {
           onReorder: (oldIndex, newIndex) {
             HapticFeedback.mediumImpact();
             if (newIndex > oldIndex) newIndex -= 1;
+            final movedTab = order[oldIndex];
             final next = [...order]..removeAt(oldIndex);
-            next.insert(newIndex, order[oldIndex]);
+            next.insert(newIndex, movedTab);
             HapticFeedback.lightImpact();
-            controller.setNavigationOrder(next);
+            setState(() {
+              _tapTokens[movedTab] = (_tapTokens[movedTab] ?? 0) + 1;
+            });
+            widget.controller.setNavigationOrder(next);
           },
           itemBuilder: (context, index) {
             final tab = order[index];
             return ListTile(
               key: ValueKey(tab),
-              leading: Icon(_icon(tab), color: palette.textSecondary),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  _tapTokens[tab] = (_tapTokens[tab] ?? 0) + 1;
+                });
+              },
+              leading: SizedBox(
+                width: 32,
+                height: 32,
+                child: Center(
+                  child: AnimatedNavIcon(
+                    kind: _motionKind(tab),
+                    icon: _icon(tab),
+                    color: widget.palette.accentSoftText,
+                    size: 21,
+                    isActive: true,
+                    animationToken: _tapTokens[tab] ?? 0,
+                  ),
+                ),
+              ),
               title: Text(
                 _label(tab),
                 style: TextStyle(
-                  color: palette.textPrimary,
+                  color: widget.palette.textPrimary,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               trailing: Icon(
                 Icons.drag_handle_rounded,
-                color: palette.textSecondary,
+                color: widget.palette.textSecondary,
               ),
             );
           },
@@ -2088,7 +3009,18 @@ class _SettingsIconBox extends StatelessWidget {
         color: palette.accentIconBg,
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Icon(icon, color: palette.accentSoftText, size: 20),
+      child: icon == Icons.auto_awesome_outlined
+          ? Center(
+              child: Image.asset(
+                'asset/nav_highlight.png',
+                width: 24,
+                height: 24,
+                color: palette.accentSoftText,
+                colorBlendMode: BlendMode.srcIn,
+                filterQuality: FilterQuality.high,
+              ),
+            )
+          : Icon(icon, color: palette.accentSoftText, size: 20),
     );
   }
 }
@@ -2110,7 +3042,10 @@ class _ChevronSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return Material(
+      type: MaterialType.transparency,
+      clipBehavior: Clip.hardEdge,
+      child: InkWell(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -2150,7 +3085,7 @@ class _ChevronSettingsRow extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -2356,7 +3291,10 @@ class _SwitchSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return Material(
+      type: MaterialType.transparency,
+      clipBehavior: Clip.hardEdge,
+      child: InkWell(
       onTap: () => onChanged(!value),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -2405,7 +3343,7 @@ class _SwitchSettingsRow extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -6,116 +7,192 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
-import '../widgets/sample_artwork.dart';
+import '../widgets/wrapped_slides.dart';
 
 class SolariumWrappedScreen extends StatefulWidget {
-  const SolariumWrappedScreen({super.key, required this.controller});
+  const SolariumWrappedScreen({
+    super.key,
+    required this.controller,
+    this.initialSlide = 0,
+  });
+
   final GalleryController controller;
+  final int initialSlide;
 
   @override
   State<SolariumWrappedScreen> createState() => _SolariumWrappedScreenState();
 }
 
-class _SolariumWrappedScreenState extends State<SolariumWrappedScreen> {
-  static const orange = Color(0xFFFF8A1E);
-  static const chartreuse = Color(0xFFECFF38);
-  static const pink = Color(0xFFFF78D6);
-  static const violet = Color(0xFF5E17EB);
-  static const green = Color(0xFF17C964);
-  static const charcoal = Color(0xFF161616);
-  static const sonic = Color(0xFF121216);
-  static const lime = Color(0xFFE4FF30);
-  static const ink = Color(0xFF111111);
-  static const blue = Color(0xFF4C8DFF);
+class _SolariumWrappedScreenState extends State<SolariumWrappedScreen>
+    with SingleTickerProviderStateMixin {
+  static const Color _bgNearBlack = Color(0xFF0A0A0D);
+  static const List<Color> _fallbackSwatches = [
+    Color(0xFFE5392D),
+    Color(0xFF7B5CFF),
+    Color(0xFF1DB9A6),
+    Color(0xFFE8437A),
+    Color(0xFFF29F05),
+    Color(0xFF3E7BFA),
+  ];
 
-  final PageController _pages = PageController();
+  late final PageController _pageController;
+  late final AnimationController _ambientController;
   final GlobalKey _shareKey = GlobalKey();
-  int _page = 0;
-  int _month = 5;
-  int _selectedColour = 0;
-  bool _revealed = false;
-  bool _cleanupQueued = false;
 
-  List<MediaItem> get items => widget.controller.exploreMediaItems;
-  int get videos => items.where((item) => item.isVideo).length;
-  int get photos => math.max(0, widget.controller.totalMediaCount - videos);
+  late int _page;
+  List<Color> _photoGradients = List<Color>.from(_fallbackSwatches);
+  bool _isSharing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _page = (widget.initialSlide - 1).clamp(0, 10);
+    _pageController = PageController(initialPage: _page);
+    _ambientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 7),
+    )..repeat(reverse: true);
+    widget.controller.ensureExploreIndex();
+    unawaited(_extractPhotoGradients());
+  }
 
   @override
   void dispose() {
-    _pages.dispose();
+    _ambientController.dispose();
+    _pageController.dispose();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: ink,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            PageView.builder(
-              controller: _pages,
-              physics: const ClampingScrollPhysics(),
-              itemCount: 12,
-              onPageChanged: (value) => setState(() => _page = value),
-              itemBuilder: (_, index) => _poster(index),
-            ),
-            Positioned(
-              top: 44,
-              bottom: 0,
-              left: 0,
-              width: 72,
-              child: GestureDetector(onTap: _previousPage),
-            ),
-            Positioned(
-              top: 44,
-              bottom: 0,
-              right: 0,
-              width: 72,
-              child: GestureDetector(onTap: _nextPage),
-            ),
-            Positioned(
-              top: 10,
-              left: 14,
-              right: 14,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: List.generate(
-                        12,
-                        (index) => Expanded(
-                          child: Container(
-                            height: 3,
-                            margin: const EdgeInsets.symmetric(horizontal: 2),
-                            color: index <= _page
-                                ? Colors.white
-                                : Colors.white24,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded, color: Colors.white),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  Future<void> _extractPhotoGradients() async {
+    final stats = _WrappedStats.fromController(widget.controller);
+    final candidates = <MediaItem>[
+      ...stats.topMonthItems.take(2),
+      ...stats.topDayItems.take(2),
+      ...stats.topAlbumItems.take(2),
+      ...stats.favoriteItems.take(2),
+      ...stats.allItems.take(8),
+    ];
+    final seenIds = <String>{};
+    final unique = <MediaItem>[];
+    for (final item in candidates) {
+      if (seenIds.add(item.id)) {
+        unique.add(item);
+      }
+      if (unique.length >= 12) break;
+    }
+
+    final extracted = <Color>[];
+    for (final item in unique) {
+      final sampled = await _sampleDominantColor(item);
+      if (sampled != null) {
+        extracted.add(sampled);
+      }
+    }
+
+    if (extracted.isEmpty) {
+      for (final item in unique) {
+        for (final c in item.palette) {
+          if (c.computeLuminance() > 0.08 && c.computeLuminance() < 0.88) {
+            extracted.add(c);
+            break;
+          }
+        }
+      }
+    }
+
+    if (!mounted || extracted.isEmpty) return;
+    setState(() {
+      _photoGradients = extracted;
+    });
+  }
+
+  Future<Color?> _sampleDominantColor(MediaItem item) async {
+    final entity = item.assetEntity;
+    if (entity != null) {
+      try {
+        final bytes = await entity.thumbnailDataWithSize(
+          const ThumbnailSize(20, 20),
+          quality: 60,
+        );
+        if (bytes != null && bytes.isNotEmpty) {
+          final codec = await ui.instantiateImageCodec(bytes);
+          final frame = await codec.getNextFrame();
+          final image = frame.image;
+          final data = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          if (data != null) {
+            double rSum = 0;
+            double gSum = 0;
+            double bSum = 0;
+            double weightSum = 0;
+            final raw = data.buffer.asUint8List();
+            for (var i = 0; i + 3 < raw.length; i += 4) {
+              final a = raw[i + 3];
+              if (a < 128) continue;
+              final r = raw[i].toDouble();
+              final g = raw[i + 1].toDouble();
+              final b = raw[i + 2].toDouble();
+              final maxC = math.max(r, math.max(g, b));
+              final minC = math.min(r, math.min(g, b));
+              final sat = maxC == 0 ? 0.0 : (maxC - minC) / maxC;
+              final lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+              if (lum < 0.08 || lum > 0.92) continue;
+              final weight = 0.35 + sat * 1.65;
+              rSum += r * weight;
+              gSum += g * weight;
+              bSum += b * weight;
+              weightSum += weight;
+            }
+            if (weightSum > 0) {
+              final base = Color.fromARGB(
+                255,
+                (rSum / weightSum).round().clamp(0, 255),
+                (gSum / weightSum).round().clamp(0, 255),
+                (bSum / weightSum).round().clamp(0, 255),
+              );
+              final hsl = HSLColor.fromColor(base);
+              return hsl
+                  .withSaturation(
+                    math.max(hsl.saturation, 0.62).clamp(0.0, 1.0),
+                  )
+                  .withLightness(hsl.lightness.clamp(0.42, 0.58))
+                  .toColor();
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (item.palette.isNotEmpty) {
+      return item.palette.first;
+    }
+    return null;
+  }
+
+  Color _accentForSlide(int index) {
+    if (_photoGradients.isEmpty) {
+      return _fallbackSwatches[index % _fallbackSwatches.length];
+    }
+    return _photoGradients[index % _photoGradients.length];
+  }
+
+  Color _secondaryForSlide(int index) {
+    if (_photoGradients.length < 2) {
+      return _fallbackSwatches[(index + 2) % _fallbackSwatches.length];
+    }
+    return _photoGradients[(index + 1) % _photoGradients.length];
   }
 
   void _nextPage() {
-    if (_page < 11) {
-      _pages.nextPage(
-        duration: const Duration(milliseconds: 220),
+    if (_page < 10) {
+      HapticFeedback.selectionClick();
+      _pageController.nextPage(
+        duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       );
     }
@@ -123,896 +200,608 @@ class _SolariumWrappedScreenState extends State<SolariumWrappedScreen> {
 
   void _previousPage() {
     if (_page > 0) {
-      _pages.previousPage(
-        duration: const Duration(milliseconds: 220),
+      HapticFeedback.selectionClick();
+      _pageController.previousPage(
+        duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       );
     }
   }
 
-  Widget _poster(int index) {
-    const labels = [
-      'Your year in shots',
-      'Busiest day',
-      'Your rhythm',
-      'Longest streak',
-      'Where it all came from',
-      'Colour of the year',
-      "What you couldn't stop shooting",
-      'Take 47',
-      'Camera roll confessions',
-      'The ones you returned to',
-      'Then and now',
-      'Your gallery persona',
-    ];
-    const backgrounds = [
-      chartreuse,
-      charcoal,
-      sonic,
-      green,
-      orange,
-      charcoal,
-      sonic,
-      charcoal,
-      orange,
-      pink,
-      ink,
-      orange,
-    ];
-    final light = index == 0 || index == 3 || index == 4 || index == 11;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ColoredBox(color: backgrounds[index]),
-        CustomPaint(painter: WrappedPosterPainter(index: index)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${(index + 1).toString().padLeft(2, '0')} · ${labels[index]}'
-                    .toUpperCase(),
-                style: TextStyle(
-                  color: (light ? ink : Colors.white).withValues(alpha: .74),
-                  fontSize: 11,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.1,
-                ),
-              ),
-              Expanded(
-                child: Center(
-                  child: _content(index, light ? ink : Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+  void _replayFromBeginning() {
+    HapticFeedback.mediumImpact();
+    _pageController.animateToPage(
+      0,
+      duration: const Duration(milliseconds: 360),
+      curve: Curves.easeOutCubic,
     );
   }
 
-  Widget _content(int index, Color text) {
-    switch (index) {
-      case 0:
-        return _shots(text);
-      case 1:
-        return _busiest();
-      case 2:
-        return _rhythm();
-      case 3:
-        return _streak();
-      case 4:
-        return _sources();
-      case 5:
-        return _colour();
-      case 6:
-        return _subjects();
-      case 7:
-        return _take47();
-      case 8:
-        return _confessions();
-      case 9:
-        return _returned();
-      case 10:
-        return _thenNow();
-      default:
-        return _persona();
+  Future<void> _shareWrapped() async {
+    if (_isSharing) return;
+    setState(() => _isSharing = true);
+    try {
+      final boundary =
+          _shareKey.currentContext?.findRenderObject()
+              as RenderRepaintBoundary?;
+      if (boundary == null) return;
+      final image = await boundary.toImage(pixelRatio: 2.2);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (data == null) return;
+      final directory = await getTemporaryDirectory();
+      final file = File('${directory.path}/solarium_wrapped_2026.png');
+      await file.writeAsBytes(data.buffer.asUint8List());
+      await const MethodChannel('solarium/device_storage')
+          .invokeMethod<void>('shareFiles', {
+            'paths': [file.path],
+          });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Saved Wrapped recap card ready to share.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSharing = false);
     }
   }
 
-  Widget _shots(Color text) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      _numberBlock(photos.toString()),
-      Text(
-        'PHOTOS',
-        style: TextStyle(
-          color: text,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 2,
-        ),
-      ),
-      const SizedBox(height: 15),
-      Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          _stat('$videos', 'VIDEOS', text),
-          _stat((videos * .4).toStringAsFixed(1), 'HOURS RECORDED', text),
-        ],
-      ),
-      const SizedBox(height: 15),
-      SizedBox(height: 80, child: _thumbGrid(orange)),
-    ],
-  );
-
-  Widget _numberBlock(String value) => Column(
-    children: [orange, pink, violet, ink]
-        .map(
-          (colour) => Container(
-            height: 51,
-            width: double.infinity,
-            color: colour,
-            alignment: Alignment.center,
-            child: Text(
-              value,
-              style: TextStyle(
-                color: colour == violet
-                    ? chartreuse
-                    : (colour == ink ? Colors.white : ink),
-                fontSize: 49,
-                height: .8,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ),
-        )
-        .toList(),
-  );
-  Widget _stat(String value, String label, Color colour) => Column(
-    children: [
-      Text(
-        value,
-        style: TextStyle(
-          color: colour,
-          fontSize: 27,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-      Text(
-        label,
-        style: TextStyle(
-          color: colour.withValues(alpha: .7),
-          fontSize: 9,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-    ],
-  );
-
-  Widget _busiest() {
-    final dates = const ['12 MAR', '18 JUL', '31 DEC'];
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          _revealed ? '18 JUL' : 'GUESS THE DATE',
-          textAlign: TextAlign.center,
-          style: const TextStyle(
-            color: Color(0xFFFFCA6E),
-            fontSize: 60,
-            height: .84,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        const SizedBox(height: 18),
-        if (!_revealed)
-          for (final date in dates)
-            _pill(date, () => setState(() => _revealed = true)),
-        if (_revealed) ...[
-          const Text(
-            'YOUR BUSIEST DAY',
-            style: TextStyle(
-              color: Color(0xFFFFCA6E),
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(height: 145, child: _thumbGrid(const Color(0xFFFFCA6E))),
-        ],
-      ],
-    );
-  }
-
-  Widget _rhythm() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const Text(
-        '5 PM',
-        style: TextStyle(
-          color: Color(0xFFB8AEFF),
-          fontSize: 74,
-          height: .8,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-      const Text(
-        'GOLDEN HOUR CHASER',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 13,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 1,
-        ),
-      ),
-      const SizedBox(height: 22),
-      SizedBox(
-        height: 145,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: List.generate(
-            12,
-            (index) => Expanded(
-              child: GestureDetector(
-                onTap: () => setState(() => _month = index),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  height: 24.0 + ((index * 31) % 110),
-                  color: index == _month
-                      ? const Color(0xFFB8AEFF)
-                      : const Color(0xFF8FA81E),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      const SizedBox(height: 8),
-      Text(
-        'J F M A M J J A S O N D  ·  ${120 + _month * 17} shots',
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 10,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-    ],
-  );
-
-  Widget _streak() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        height: 190,
-        width: 260,
-        alignment: Alignment.center,
-        decoration: const ShapeDecoration(color: pink, shape: StarburstShape()),
-        child: const Text(
-          '14',
-          style: TextStyle(
-            color: ink,
-            fontSize: 90,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ),
-      const Text(
-        'CONSECUTIVE DAYS',
-        style: TextStyle(
-          color: ink,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 1.2,
-        ),
-      ),
-      const SizedBox(height: 14),
-      Wrap(
-        spacing: 4,
-        runSpacing: 4,
-        children: List.generate(
-          84,
-          (index) => Container(
-            width: 17,
-            height: 17,
-            color: index % 7 == 0 ? pink : chartreuse,
-          ),
-        ),
-      ),
-    ],
-  );
-
-  Widget _sources() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      _source('CAMERA', '54%', ink, orange),
-      _source('SCREENSHOTS', '20%', Colors.white, violet),
-      _source('DOWNLOADS', '14%', ink, lime),
-      _source('MESSAGING APPS', '12%', Colors.white, ink),
-    ],
-  );
-  Widget _source(String label, String value, Color text, Color fill) =>
-      Container(
-        height: 57,
-        width: double.infinity,
-        color: fill,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: text,
-                fontSize: 10,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            Text(
-              value,
-              style: TextStyle(
-                color: text,
-                fontSize: 25,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _colour() => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Wrap(
-        spacing: 9,
-        children: [orange, pink, violet, lime, blue]
-            .asMap()
-            .entries
-            .map(
-              (entry) => GestureDetector(
-                onTap: () => setState(() => _selectedColour = entry.key),
-                child: Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: entry.value,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: _selectedColour == entry.key
-                          ? Colors.white
-                          : Colors.transparent,
-                      width: 4,
-                    ),
-                  ),
-                ),
-              ),
-            )
-            .toList(),
-      ),
-      const SizedBox(height: 12),
-      Text(
-        [
-          '#FF8A1E',
-          '#FF78D6',
-          '#5E17EB',
-          '#E4FF30',
-          '#4C8DFF',
-        ][_selectedColour],
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 24,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-      const SizedBox(height: 14),
-      SizedBox(
-        height: 190,
-        child: _thumbGrid([orange, pink, violet, lime, blue][_selectedColour]),
-      ),
-    ],
-  );
-
-  Widget _subjects() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Transform.rotate(angle: -.035, child: _subject(0, blue)),
-      Transform.rotate(angle: .035, child: _subject(1, lime)),
-      const SizedBox(height: 10),
-      ...List.generate(
-        3,
-        (index) => Text(
-          '${index + 3}   ${['Food', 'Pets', 'Little details'][index]}',
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ),
-    ],
-  );
-  Widget _subject(int index, Color colour) => Container(
-    height: 82,
-    width: double.infinity,
-    margin: const EdgeInsets.only(bottom: 4),
-    padding: const EdgeInsets.all(12),
-    color: colour,
-    child: Row(
-      children: [
-        Container(
-          width: 54,
-          height: 54,
-          decoration: const BoxDecoration(
-            color: violet,
-            shape: BoxShape.circle,
-          ),
-          child: items.isEmpty
-              ? null
-              : ClipOval(
-                  child: MediaArtworkTile(
-                    item: items[index % items.length],
-                    thumbnailSize: 240,
-                  ),
-                ),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          '${index + 1}   ${['People', 'Places'][index]}',
-          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
-        ),
-      ],
-    ),
-  );
-
-  Widget _take47() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      const Text(
-        '47 FRAMES · ONE MOMENT',
-        style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900),
-      ),
-      const SizedBox(height: 12),
-      GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: math.max(6, math.min(9, items.length)),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          crossAxisSpacing: 4,
-          mainAxisSpacing: 4,
-        ),
-        itemBuilder: (_, index) => Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(
-              color: pink,
-              foregroundDecoration: index == 4
-                  ? BoxDecoration(border: Border.all(color: lime, width: 5))
-                  : null,
-            ),
-            if (items.isNotEmpty)
-              MediaArtworkTile(
-                item: items[index % items.length],
-                thumbnailSize: 240,
-              ),
-            Positioned(
-              left: 3,
-              top: 3,
-              child: Text(
-                '#${(index + 1).toString().padLeft(2, '0')}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-            if (index == 4)
-              const Positioned(
-                right: 3,
-                bottom: 3,
-                child: Text(
-                  'KEEPER',
-                  style: TextStyle(
-                    color: ink,
-                    backgroundColor: lime,
-                    fontSize: 8,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    ],
-  );
-
-  Widget _confessions() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Container(
-        width: 250,
-        height: 180,
-        alignment: Alignment.center,
-        decoration: const ShapeDecoration(
-          color: green,
-          shape: StarburstShape(),
-        ),
-        child: const Text(
-          '23\nBLURRY SHOTS',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: ink,
-            fontSize: 24,
-            height: .9,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ),
-      const SizedBox(height: 15),
-      const Text(
-        '8 DUPLICATES  ·  91 SCREENSHOTS',
-        style: TextStyle(color: ink, fontSize: 10, fontWeight: FontWeight.w900),
-      ),
-      const SizedBox(height: 15),
-      _pill(
-        _cleanupQueued ? 'CLEANUP QUEUED' : 'CLEAN UP & SAVE 1.4 GB',
-        () => setState(() => _cleanupQueued = true),
-      ),
-    ],
-  );
-
-  Widget _returned() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Row(
-        children: [
-          _spotlight('MOST VIEWED', 0),
-          const SizedBox(width: 5),
-          _spotlight('MOST SHARED', 1),
-          const SizedBox(width: 5),
-          _spotlight('FAVOURITED', 2),
-        ],
-      ),
-      const SizedBox(height: 15),
-      const Wrap(
-        spacing: 6,
-        children: [_Badge('MOST FAVOURITED'), _Badge('TOP REVISIT')],
-      ),
-    ],
-  );
-  Widget _spotlight(String label, int index) => Expanded(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          height: 180,
-          child: Container(
-            color: pink,
-            child: items.isEmpty
-                ? null
-                : MediaArtworkTile(
-                    item: items[index % items.length],
-                    thumbnailSize: 240,
-                  ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: const TextStyle(
-            color: ink,
-            fontSize: 8,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _thenNow() => Row(
-    children: [
-      _comparison('FIRST SHOT', 0, orange),
-      const SizedBox(width: 5),
-      _comparison('LATEST SHOT', items.isEmpty ? 0 : items.length - 1, pink),
-    ],
-  );
-  Widget _comparison(String label, int index, Color colour) => Expanded(
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(
-          height: 280,
-          child: Container(
-            color: colour,
-            child: items.isEmpty
-                ? null
-                : MediaArtworkTile(
-                    item: items[index % items.length],
-                    thumbnailSize: 240,
-                  ),
-          ),
-        ),
-        const SizedBox(height: 7),
-        Text(
-          label,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 10,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        Text(
-          index == 0 ? '01 JAN' : '31 DEC',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 20,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _persona() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      SizedBox(
-        height: 390,
-        child: RepaintBoundary(
-          key: _shareKey,
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: const BoxDecoration(
-              color: pink,
-              borderRadius: BorderRadius.all(Radius.circular(22)),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final stats = _WrappedStats.fromController(widget.controller);
+        return Scaffold(
+          backgroundColor: WrappedSlideView.backgroundFor(_page + 1),
+          body: SafeArea(
+            child: Stack(
               children: [
-                const SizedBox(
-                  width: 82,
-                  height: 82,
-                  child: CustomPaint(painter: SparklePainter()),
+                // Centered card carousel (solid matching colours, no gradients)
+                PageView.builder(
+                  controller: _pageController,
+                  physics: const ClampingScrollPhysics(),
+                  itemCount: 11,
+                  onPageChanged: (value) => setState(() => _page = value),
+                  itemBuilder: (_, index) =>
+                      _buildCenteredCardSlide(index + 1, stats),
                 ),
-                const Text(
-                  'The Documentarian',
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 30,
-                    height: .9,
-                    fontWeight: FontWeight.w900,
+
+                // Story-style left/right tap zones outside the interactive controls
+                Positioned(
+                  top: 90,
+                  bottom: 90,
+                  left: 0,
+                  width: 56,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: _previousPage,
                   ),
                 ),
-                const SizedBox(height: 12),
-                const Text(
-                  'You keep the details that make a year worth remembering.',
-                  style: TextStyle(
-                    color: ink,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                Positioned(
+                  top: 90,
+                  bottom: 90,
+                  right: 0,
+                  width: 56,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: _nextPage,
                   ),
                 ),
-                const SizedBox(height: 15),
-                const Wrap(
-                  spacing: 5,
-                  runSpacing: 5,
-                  children: [
-                    _Badge('CURATION'),
-                    _Badge('DETAIL'),
-                    _Badge('RHYTHM'),
-                    _Badge('ARCHIVE'),
-                  ],
+
+                // Top 12 progress bars + rounded-square back button (matching reference)
+                Positioned(
+                  top: 10,
+                  left: 14,
+                  right: 14,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: List.generate(
+                          11,
+                          (index) => Expanded(
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 220),
+                              height: 3.5,
+                              margin: const EdgeInsets.symmetric(horizontal: 2),
+                              decoration: BoxDecoration(
+                                color: index <= _page
+                                    ? WrappedColors.ink
+                                    : WrappedColors.ink.withValues(alpha: 0.2),
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: WrappedColors.ink,
+                            size: 28,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-      ),
-      const SizedBox(height: 12),
-      _pill('SHARE CARD', _share),
-    ],
-  );
-
-  Widget _pill(String label, VoidCallback onTap) => GestureDetector(
-    onTap: onTap,
-    child: Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 13),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFCA6E),
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(color: ink, fontWeight: FontWeight.w900),
-      ),
-    ),
-  );
-
-  Widget _thumbGrid(Color colour) => GridView.builder(
-    shrinkWrap: true,
-    physics: const NeverScrollableScrollPhysics(),
-    itemCount: math.max(6, math.min(9, items.length)),
-    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-      crossAxisCount: 3,
-      crossAxisSpacing: 4,
-      mainAxisSpacing: 4,
-    ),
-    itemBuilder: (_, index) => Container(
-      color: colour,
-      child: items.isEmpty
-          ? null
-          : MediaArtworkTile(
-              item: items[index % items.length],
-              thumbnailSize: 240,
-            ),
-    ),
-  );
-
-  Future<void> _share() async {
-    final boundary =
-        _shareKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
-    if (boundary == null) return;
-    final image = await boundary.toImage(pixelRatio: 2);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (data == null) return;
-    final directory = await getTemporaryDirectory();
-    final file = File('${directory.path}/solarium_wrapped_card.png');
-    await file.writeAsBytes(data.buffer.asUint8List());
-    await const MethodChannel('solarium/device_storage')
-        .invokeMethod<void>('shareFiles', {
-          'paths': [file.path],
-        });
-  }
-}
-
-class _Badge extends StatelessWidget {
-  const _Badge(this.label);
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: _SolariumInk.value,
-      borderRadius: BorderRadius.circular(99),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      child: Text(
-        label,
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 8,
-          fontWeight: FontWeight.w900,
-        ),
-      ),
-    ),
-  );
-}
-
-class _SolariumInk {
-  static const value = Color(0xFF111111);
-}
-
-class StarburstShape extends ShapeBorder {
-  const StarburstShape();
-
-  @override
-  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
-  Path _path(Rect rect) {
-    final centre = rect.center;
-    final radius = math.min(rect.width, rect.height) / 2;
-    final path = Path();
-    for (var index = 0; index < 32; index++) {
-      final angle = -math.pi / 2 + index * math.pi / 16;
-      final current = index.isEven ? radius : radius * .68;
-      final point =
-          centre + Offset(math.cos(angle) * current, math.sin(angle) * current);
-      if (index == 0)
-        path.moveTo(point.dx, point.dy);
-      else
-        path.lineTo(point.dx, point.dy);
-    }
-    return path..close();
-  }
-
-  @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => _path(rect);
-  @override
-  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
-      _path(rect.deflate(1));
-  @override
-  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
-  @override
-  ShapeBorder scale(double t) => const StarburstShape();
-}
-
-class SparklePainter extends CustomPainter {
-  const SparklePainter();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final centre = size.center(Offset.zero);
-    final path = Path();
-    for (var index = 0; index < 8; index++) {
-      final angle = -math.pi / 2 + index * math.pi / 4;
-      final radius = index.isEven
-          ? size.shortestSide / 2
-          : size.shortestSide / 7;
-      final point =
-          centre + Offset(math.cos(angle) * radius, math.sin(angle) * radius);
-      if (index == 0)
-        path.moveTo(point.dx, point.dy);
-      else
-        path.lineTo(point.dx, point.dy);
-    }
-    canvas.drawPath(path..close(), Paint()..color = const Color(0xFF111111));
-  }
-
-  @override
-  bool shouldRepaint(covariant SparklePainter oldDelegate) => false;
-}
-
-class WrappedPosterPainter extends CustomPainter {
-  const WrappedPosterPainter({required this.index});
-  final int index;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    if (index == 2) {
-      final paint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2;
-      for (var ring = 0; ring < 7; ring++) {
-        paint.color =
-            (ring.isEven ? const Color(0xFF7B61FF) : const Color(0xFF8FA81E))
-                .withValues(alpha: .35);
-        canvas.drawOval(
-          Rect.fromCenter(
-            center: rect.center,
-            width: size.width * (.4 + ring * .2),
-            height: size.height * (.12 + ring * .08),
-          ),
-          paint,
         );
-      }
-    }
-    if (index == 3 || index == 8) {
-      final colours = index == 3
-          ? [const Color(0xFF17C964), const Color(0xFFECFF38)]
-          : [const Color(0xFFFF8A1E), const Color(0xFF111111)];
-      final cell = size.width / 8;
-      for (var y = 0; y < 16; y++) {
-        for (var x = 0; x < 8; x++) {
-          canvas.drawRect(
-            Rect.fromLTWH(x * cell, y * cell, cell, cell),
-            Paint()..color = colours[(x + y) % 2],
-          );
-        }
-      }
-    }
-    if (index == 1) {
-      final shader = const SweepGradient(
-        colors: [
-          Color(0xFFFFCA6E),
-          Color(0xFFFF78D6),
-          Color(0xFF5E17EB),
-          Color(0xFFFF8A1E),
-        ],
-      ).createShader(rect);
-      canvas.drawCircle(
-        Offset(size.width, 0),
-        size.width * .6,
-        Paint()
-          ..shader = shader
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 55),
-      );
-    }
+      },
+    );
   }
 
-  @override
-  bool shouldRepaint(covariant WrappedPosterPainter oldDelegate) =>
-      oldDelegate.index != index;
+  Widget _buildCenteredCardSlide(int index, _WrappedStats stats) {
+    final d = _slideContent(index, stats);
+    final view = WrappedSlideView(
+      index: index,
+      heading: d.heading,
+      heroNumber: d.heroNumber,
+      body: d.body,
+      facts: d.facts,
+      photos: d.photos,
+      isSharing: _isSharing,
+      onShare: _shareWrapped,
+      onReplay: _replayFromBeginning,
+    );
+    if (index == 11) {
+      return RepaintBoundary(key: _shareKey, child: view);
+    }
+    return view;
+  }
+
+  _SlideContent _slideContent(int index, _WrappedStats stats) {
+    final totalSafe = math.max(1, stats.totalCount);
+    final photoPct = ((stats.photoCount / totalSafe) * 100).round();
+    final videoPct = 100 - photoPct;
+    final favPct = ((stats.favoriteCount / totalSafe) * 100).round();
+    final screenPct = ((stats.screenshotCount / totalSafe) * 100).round();
+    final albumCount = widget.controller.visibleAlbums.length;
+
+    return switch (index) {
+      0 => _SlideContent(
+        heading: 'Your year, in frames.',
+        heroNumber: '2026',
+        body: '2026 had a lot to say. You saved all of it.',
+        facts: [
+          '${stats.formattedTotal} items',
+          '$albumCount albums',
+          stats.totalSizeText,
+        ],
+      ),
+      1 => _SlideContent(
+        heading: 'The big number.',
+        heroNumber: stats.formattedTotal,
+        body:
+            "${stats.formattedTotal} new memories. That's about ${stats.formattedPerDay} a day.",
+        facts: [
+          '~${stats.formattedPerDay}/day',
+          '${stats.formattedPhotos} photos',
+          '${stats.formattedVideos} videos',
+        ],
+      ),
+      2 => _SlideContent(
+        heading: 'Photos vs videos.',
+        heroNumber: stats.formattedPhotos,
+        body:
+            "${stats.formattedPhotos} photos, ${stats.formattedVideos} videos. You're a stills person.",
+        facts: ['$photoPct% stills', '$videoPct% motion'],
+      ),
+      3 => _SlideContent(
+        heading: 'Press play.',
+        heroNumber: stats.videoDurationHero,
+        body:
+            '${stats.videoDurationText} of video. Longer than some trilogies.',
+        facts: ['${stats.formattedVideos} clips', stats.videoDurationText],
+      ),
+      4 => _SlideContent(
+        heading: 'Your biggest month.',
+        heroNumber: stats.formattedTopMonthCount,
+        body:
+            '${stats.topMonthName} went off: ${stats.formattedTopMonthCount} shots. What happened?',
+        photos: stats.topMonthPhotosOrFallback,
+        facts: [stats.topMonthName, '${stats.formattedTopMonthCount} captures'],
+      ),
+      5 => _SlideContent(
+        heading: "The day you couldn't stop.",
+        heroNumber: stats.formattedTopDayCount,
+        body:
+            '${stats.topDayFormatted}. ${stats.formattedTopDayCount} photos in one day.',
+        photos: stats.topDayPhotosOrFallback,
+        facts: [stats.topDayFormatted, 'Peak single-day burst'],
+      ),
+      6 => _SlideContent(
+        heading: 'Golden hour.',
+        heroNumber: stats.peakHourFormatted,
+        body:
+            'You shoot most around ${stats.peakHourFormatted}. The light knows you.',
+        facts: [
+          'Peak hour: ${stats.peakHourFormatted}',
+          'Signature light window',
+        ],
+      ),
+      7 => _SlideContent(
+        heading: 'On repeat.',
+        heroNumber: stats.formattedTopAlbumCount,
+        body:
+            'Your top album: ${stats.topAlbumTitle}, with ${stats.formattedTopAlbumCount} new additions.',
+        photos: stats.topAlbumPhotosOrFallback,
+        facts: [stats.topAlbumTitle, '$albumCount total albums'],
+      ),
+      8 => _SlideContent(
+        heading: 'Screenshot confessions.',
+        heroNumber: stats.formattedScreenshots,
+        body:
+            '${stats.formattedScreenshots} screenshots. Did you ever go back to them?',
+        facts: [
+          '$screenPct% of gallery',
+          '${stats.formattedScreenshots} saved',
+        ],
+      ),
+      9 => _SlideContent(
+        heading: 'The keepers.',
+        heroNumber: stats.formattedFavorites,
+        body: 'You hearted ${stats.formattedFavorites}. These made the cut.',
+        photos: stats.favoritePhotosOrFallback,
+        facts: ['$favPct% favourited', 'Best of 2026'],
+      ),
+      10 => _SlideContent(
+        heading: 'Your gallery personality.',
+        heroNumber: 'The Collector',
+        body: 'The Collector. You save it now and find the meaning later.',
+        facts: ['${stats.formattedTotal} archived', stats.totalSizeText],
+      ),
+      _ => _SlideContent(
+        heading: "That's a wrap.",
+        heroNumber: stats.formattedTotal,
+        body:
+            '${stats.formattedTotal} memories, ${stats.totalSizeText}, one very good year. Share your Wrapped.',
+        facts: [stats.topAlbumTitle, stats.topMonthName, stats.totalSizeText],
+      ),
+    };
+  }
+}
+
+class _SlideContent {
+  const _SlideContent({
+    required this.heading,
+    required this.heroNumber,
+    required this.body,
+    this.photos = const [],
+    this.facts = const [],
+  });
+
+  final String heading;
+  final String heroNumber;
+  final String body;
+  final List<MediaItem> photos;
+  final List<String> facts;
+}
+
+class _WrappedStats {
+  const _WrappedStats({
+    required this.totalCount,
+    required this.perDay,
+    required this.photoCount,
+    required this.videoCount,
+    required this.totalVideoSeconds,
+    required this.topMonthName,
+    required this.topMonthCount,
+    required this.topDayFormatted,
+    required this.topDayCount,
+    required this.peakHourFormatted,
+    required this.topAlbumTitle,
+    required this.topAlbumCount,
+    required this.screenshotCount,
+    required this.favoriteCount,
+    required this.totalSizeText,
+    required this.allItems,
+    required this.topMonthItems,
+    required this.topDayItems,
+    required this.topAlbumItems,
+    required this.favoriteItems,
+  });
+
+  final int totalCount;
+  final int perDay;
+  final int photoCount;
+  final int videoCount;
+  final int totalVideoSeconds;
+  final String topMonthName;
+  final int topMonthCount;
+  final String topDayFormatted;
+  final int topDayCount;
+  final String peakHourFormatted;
+  final String topAlbumTitle;
+  final int topAlbumCount;
+  final int screenshotCount;
+  final int favoriteCount;
+  final String totalSizeText;
+  final List<MediaItem> allItems;
+  final List<MediaItem> topMonthItems;
+  final List<MediaItem> topDayItems;
+  final List<MediaItem> topAlbumItems;
+  final List<MediaItem> favoriteItems;
+
+  String get formattedTotal => _formatInt(totalCount);
+  String get formattedPerDay => _formatInt(perDay);
+  String get formattedPhotos => _formatInt(photoCount);
+  String get formattedVideos => _formatInt(videoCount);
+  String get formattedTopMonthCount => _formatInt(topMonthCount);
+  String get formattedTopDayCount => _formatInt(topDayCount);
+  String get formattedTopAlbumCount => _formatInt(topAlbumCount);
+  String get formattedScreenshots => _formatInt(screenshotCount);
+  String get formattedFavorites => _formatInt(favoriteCount);
+
+  List<MediaItem> get topMonthPhotosOrFallback =>
+      topMonthItems.isNotEmpty ? topMonthItems : allItems.take(4).toList();
+  List<MediaItem> get topDayPhotosOrFallback =>
+      topDayItems.isNotEmpty ? topDayItems : allItems.take(4).toList();
+  List<MediaItem> get topAlbumPhotosOrFallback =>
+      topAlbumItems.isNotEmpty ? topAlbumItems : allItems.take(4).toList();
+  List<MediaItem> get favoritePhotosOrFallback =>
+      favoriteItems.isNotEmpty ? favoriteItems : allItems.take(4).toList();
+
+  String get videoDurationText {
+    if (totalVideoSeconds <= 0) return '0 minutes';
+    final hours = totalVideoSeconds ~/ 3600;
+    final minutes = (totalVideoSeconds % 3600) ~/ 60;
+    if (hours > 0) {
+      final hUnit = hours == 1 ? 'hour' : 'hours';
+      final mUnit = minutes == 1 ? 'minute' : 'minutes';
+      return '$hours $hUnit $minutes $mUnit';
+    }
+    if (minutes > 0) {
+      final mUnit = minutes == 1 ? 'minute' : 'minutes';
+      return '$minutes $mUnit';
+    }
+    final secs = totalVideoSeconds;
+    final sUnit = secs == 1 ? 'second' : 'seconds';
+    return '$secs $sUnit';
+  }
+
+  String get videoDurationHero {
+    if (totalVideoSeconds <= 0) return '0m';
+    final hours = totalVideoSeconds ~/ 3600;
+    final minutes = (totalVideoSeconds % 3600) ~/ 60;
+    if (hours > 0) return '${hours}h ${minutes}m';
+    if (minutes > 0) return '${minutes}m';
+    return '${totalVideoSeconds}s';
+  }
+
+  static const List<String> _monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  static String _formatInt(int value) {
+    final s = value.toString();
+    if (s.length <= 3) return s;
+    final buffer = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      final posFromEnd = s.length - i;
+      buffer.write(s[i]);
+      if (posFromEnd > 1 && posFromEnd % 3 == 1) {
+        buffer.write(',');
+      }
+    }
+    return buffer.toString();
+  }
+
+  static int _parseDurationSeconds(MediaItem item) {
+    final entityDur = item.assetEntity?.duration ?? 0;
+    if (entityDur > 0) return entityDur;
+    final label = item.durationLabel;
+    if (label == null || label.isEmpty) return 0;
+    final parts = label.split(':').map((p) => int.tryParse(p) ?? 0).toList();
+    if (parts.length == 2) return parts[0] * 60 + parts[1];
+    if (parts.length == 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  }
+
+  static DateTime? _itemDate(MediaItem item) {
+    final dt = item.assetEntity?.createDateTime;
+    if (dt != null && dt.year > 1970) return dt;
+    return null;
+  }
+
+  static String _formatHour12(int hour24) {
+    final h = hour24 % 24;
+    if (h == 0) return '12 am';
+    if (h < 12) return '$h am';
+    if (h == 12) return '12 pm';
+    return '${h - 12} pm';
+  }
+
+  factory _WrappedStats.fromController(GalleryController ctrl) {
+    final visibleAlbums = ctrl.visibleAlbums;
+    final flatAlbums = <AlbumItem>[];
+    for (final album in visibleAlbums) {
+      if (album.isGroup) {
+        flatAlbums.addAll(album.groupedAlbums);
+      } else {
+        flatAlbums.add(album);
+      }
+    }
+
+    final albumTitleById = <String, String>{
+      for (final a in flatAlbums) a.id: a.title,
+    };
+
+    final deduped = <String, MediaItem>{};
+    for (final item in ctrl.exploreMediaItems) {
+      deduped[item.id] = item;
+    }
+    for (final album in flatAlbums) {
+      for (final item in album.items) {
+        deduped.putIfAbsent(item.id, () => item);
+      }
+    }
+    for (final item in ctrl.favoriteMediaItems) {
+      deduped.putIfAbsent(item.id, () => item);
+    }
+
+    final allItems = deduped.values.toList();
+
+    final albumTotalCount = ctrl.totalMediaCount;
+    final totalCount = albumTotalCount > 0 ? albumTotalCount : allItems.length;
+
+    final now = DateTime.now();
+    final daysElapsed = now.year == 2026
+        ? math.max(1, now.difference(DateTime(2026, 1, 1)).inDays + 1)
+        : 365;
+    final perDay = totalCount == 0
+        ? 0
+        : math.max(1, (totalCount / daysElapsed).round());
+
+    final loadedVideos = allItems.where((m) => m.isVideo).toList();
+    final videoAlbumCount = flatAlbums
+        .where((a) => a.isVideoAlbum)
+        .fold<int>(0, (sum, a) => sum + a.displayItemCount);
+    final videoCount = math.max(loadedVideos.length, videoAlbumCount);
+    final photoCount = math.max(0, totalCount - videoCount);
+
+    var totalVideoSeconds = 0;
+    for (final v in loadedVideos) {
+      totalVideoSeconds += _parseDurationSeconds(v);
+    }
+
+    final monthBuckets = <int, List<MediaItem>>{};
+    final dayBuckets = <String, List<MediaItem>>{};
+    final dayDateMap = <String, DateTime>{};
+    final hourCounts = <int, int>{};
+
+    var screenshotCount = 0;
+    final favoriteItems = <MediaItem>[];
+
+    for (final item in allItems) {
+      final dt = _itemDate(item);
+      if (dt != null) {
+        monthBuckets.putIfAbsent(dt.month, () => []).add(item);
+        final dayKey = '${dt.year}-${dt.month}-${dt.day}';
+        dayBuckets.putIfAbsent(dayKey, () => []).add(item);
+        dayDateMap[dayKey] = dt;
+        hourCounts[dt.hour] = (hourCounts[dt.hour] ?? 0) + 1;
+      }
+
+      final albumTitle = (albumTitleById[item.sourceAlbumId] ?? '')
+          .toLowerCase();
+      final itemTitle = item.title.toLowerCase();
+      final relPath = (item.assetEntity?.relativePath ?? '').toLowerCase();
+      if (albumTitle.contains('screenshot') ||
+          itemTitle.contains('screenshot') ||
+          relPath.contains('screenshot')) {
+        screenshotCount++;
+      }
+
+      if (item.isFavorite || (item.assetEntity?.isFavorite ?? false)) {
+        favoriteItems.add(item);
+      }
+    }
+
+    final screenshotAlbumCount = flatAlbums
+        .where((a) => a.title.toLowerCase().contains('screenshot'))
+        .fold<int>(0, (sum, a) => sum + a.displayItemCount);
+    screenshotCount = math.max(screenshotCount, screenshotAlbumCount);
+
+    var topMonth = now.month;
+    var topMonthItems = <MediaItem>[];
+    for (final entry in monthBuckets.entries) {
+      if (entry.value.length > topMonthItems.length) {
+        topMonth = entry.key;
+        topMonthItems = entry.value;
+      }
+    }
+    final topMonthName = _monthNames[(topMonth - 1).clamp(0, 11)];
+    final topMonthCount = topMonthItems.length;
+
+    var topDayKey = '';
+    var topDayItems = <MediaItem>[];
+    for (final entry in dayBuckets.entries) {
+      if (entry.value.length > topDayItems.length) {
+        topDayKey = entry.key;
+        topDayItems = entry.value;
+      }
+    }
+    final topDayDate = dayDateMap[topDayKey];
+    final topDayFormatted = topDayDate != null
+        ? '${topDayDate.day} ${_monthNames[topDayDate.month - 1]}'
+        : '${now.day} ${_monthNames[now.month - 1]}';
+    final topDayCount = topDayItems.length;
+
+    var peakHour = 18;
+    var peakHourCount = 0;
+    for (final entry in hourCounts.entries) {
+      if (entry.value > peakHourCount) {
+        peakHour = entry.key;
+        peakHourCount = entry.value;
+      }
+    }
+
+    AlbumItem? topAlbum;
+    for (final album in flatAlbums) {
+      if (topAlbum == null ||
+          album.displayItemCount > topAlbum.displayItemCount) {
+        topAlbum = album;
+      }
+    }
+    final topAlbumTitle = topAlbum?.title ?? 'Camera Roll';
+    final topAlbumCount = topAlbum?.displayItemCount ?? 0;
+    final topAlbumItems = <MediaItem>[
+      if (topAlbum != null) ...topAlbum.items,
+      if (topAlbum != null && topAlbum.items.isEmpty)
+        ...allItems.where((m) => m.sourceAlbumId == topAlbum!.id),
+    ];
+
+    final favoriteCount = math.max(
+      favoriteItems.length,
+      ctrl.favoriteMediaItems.length,
+    );
+
+    final sizeText = ctrl.totalSizeLabel;
+
+    return _WrappedStats(
+      totalCount: totalCount,
+      perDay: perDay,
+      photoCount: photoCount,
+      videoCount: videoCount,
+      totalVideoSeconds: totalVideoSeconds,
+      topMonthName: topMonthName,
+      topMonthCount: topMonthCount,
+      topDayFormatted: topDayFormatted,
+      topDayCount: topDayCount,
+      peakHourFormatted: _formatHour12(peakHour),
+      topAlbumTitle: topAlbumTitle,
+      topAlbumCount: topAlbumCount,
+      screenshotCount: screenshotCount,
+      favoriteCount: favoriteCount,
+      totalSizeText: sizeText,
+      allItems: allItems,
+      topMonthItems: topMonthItems,
+      topDayItems: topDayItems,
+      topAlbumItems: topAlbumItems,
+      favoriteItems: favoriteItems.isNotEmpty
+          ? favoriteItems
+          : ctrl.favoriteMediaItems,
+    );
+  }
 }

@@ -28,6 +28,7 @@ class SolariumMediaService : Service() {
         const val ACTION_PLAY = "com.example.solarium_gallery_flutter.MEDIA_PLAY"
         const val ACTION_PAUSE = "com.example.solarium_gallery_flutter.MEDIA_PAUSE"
         const val ACTION_PLAY_PAUSE = "com.example.solarium_gallery_flutter.MEDIA_PLAY_PAUSE"
+        const val ACTION_STOP = "com.example.solarium_gallery_flutter.MEDIA_STOP"
         const val EXTRA_ARTIST = "artist"
         const val EXTRA_DURATION_MS = "durationMs"
         const val EXTRA_POSITION_MS = "positionMs"
@@ -65,7 +66,11 @@ class SolariumMediaService : Service() {
                     publishState()
                     invokeFlutter("onPause")
                 }
-                override fun onStop() { playing = false; stopSelf() }
+                override fun onStop() {
+                    playing = false
+                    invokeFlutter("onPause")
+                    stopSelf()
+                }
                 override fun onSkipToNext() {
                     invokeFlutter("onNext")
                 }
@@ -104,6 +109,11 @@ class SolariumMediaService : Service() {
                 positionMs = intent.getLongExtra(EXTRA_POSITION_MS, positionMs)
                 invokeFlutter("onSeek", positionMs)
             }
+            ACTION_STOP -> {
+                playing = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         title = intent?.getStringExtra(EXTRA_TITLE) ?: title
         artist = intent?.getStringExtra(EXTRA_ARTIST) ?: artist
@@ -122,11 +132,31 @@ class SolariumMediaService : Service() {
         if (artwork != null) metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artwork)
         mediaSession?.setMetadata(metadata.build())
         publishState()
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        mediaSession?.run { isActive = false; release() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        mediaSession?.run {
+            setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setState(PlaybackStateCompat.STATE_NONE, 0L, 0f)
+                    .build(),
+            )
+            isActive = false
+            release()
+        }
         mediaSession = null
         super.onDestroy()
     }
@@ -177,11 +207,11 @@ class SolariumMediaService : Service() {
         val nextIntent = mediaPendingIntent(ACTION_NEXT, 7206)
         val session = mediaSession ?: error("MediaSession not initialized")
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_stat_solarium)
             .setContentTitle(title)
             .setContentText("Solarium Gallery")
             .setContentIntent(launchPendingIntent)
-            .setOngoing(true)
+            .setOngoing(playing)
             .setOnlyAlertOnce(true)
             .setStyle(MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
             .addAction(android.R.drawable.ic_media_previous, "Previous", previousIntent)

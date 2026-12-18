@@ -1,3 +1,5 @@
+import 'sample_artwork.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -143,47 +145,54 @@ class ExpressiveRefreshIndicator extends StatefulWidget {
       ExpressiveRefreshIndicatorState();
 }
 
-class ExpressiveRefreshIndicatorState extends State<ExpressiveRefreshIndicator>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _loadingController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1250),
-  );
+class ExpressiveRefreshIndicatorState
+    extends State<ExpressiveRefreshIndicator> {
   double _pull = 0;
+  double _accumulatedOverscroll = 0;
   bool _loading = false;
 
   Future<void> refresh() => _refresh();
 
-  @override
-  void dispose() {
-    _loadingController.dispose();
-    super.dispose();
-  }
-
   Future<void> _refresh() async {
+    if (_loading) return;
     if (mounted) setState(() => _loading = true);
-    _loadingController.repeat();
     try {
       await widget.onRefresh();
     } finally {
-      _loadingController.stop();
       if (mounted) {
         setState(() {
           _loading = false;
           _pull = 0;
+          _accumulatedOverscroll = 0;
         });
       }
     }
   }
 
   bool _onNotification(ScrollNotification notification) {
-    if (!_loading && notification.metrics.pixels <= 0) {
-      if (notification is OverscrollNotification &&
-          notification.overscroll < 0) {
-        final next = (-notification.overscroll / 120).clamp(0.0, 1.0);
-        if ((next - _pull).abs() > 0.01) setState(() => _pull = next);
-      } else if (notification is ScrollEndNotification) {
-        setState(() => _pull = 0);
+    if (_loading) return false;
+    if (notification is ScrollUpdateNotification &&
+        notification.metrics.pixels < 0) {
+      final next = (-notification.metrics.pixels / 72).clamp(0.0, 1.0);
+      if ((next - _pull).abs() > 0.01) {
+        setState(() => _pull = next);
+      }
+    } else if (notification is OverscrollNotification &&
+        notification.overscroll < 0 &&
+        notification.metrics.pixels <= 0) {
+      _accumulatedOverscroll += -notification.overscroll;
+      final next = (_accumulatedOverscroll / 72).clamp(0.0, 1.0);
+      if ((next - _pull).abs() > 0.01) {
+        setState(() => _pull = next);
+      }
+    } else if (notification is ScrollEndNotification) {
+      if (_pull >= 0.72) {
+        _refresh();
+      } else if (_pull > 0) {
+        setState(() {
+          _pull = 0;
+          _accumulatedOverscroll = 0;
+        });
       }
     }
     return false;
@@ -192,105 +201,42 @@ class ExpressiveRefreshIndicatorState extends State<ExpressiveRefreshIndicator>
   @override
   Widget build(BuildContext context) {
     final progress = _loading ? 1.0 : _pull;
+    final loaderColor = widget.color ?? Theme.of(context).colorScheme.primary;
     return NotificationListener<ScrollNotification>(
       onNotification: _onNotification,
       child: Stack(
+        clipBehavior: Clip.none,
         children: [
           RefreshIndicator(
             onRefresh: _refresh,
+            displacement: 10,
             color: Colors.transparent,
             backgroundColor: Colors.transparent,
             elevation: 0,
             child: widget.child,
           ),
-          Positioned(
-            top: 10 + progress * 34,
-            left: 0,
-            right: 0,
-            child: IgnorePointer(
-              child: Center(
-                child: AnimatedBuilder(
-                  animation: _loadingController,
-                  builder: (context, _) => Opacity(
+          if (progress > 0.01)
+            Positioned(
+              top: -38 + progress * 6,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Opacity(
                     opacity: progress.clamp(0.0, 1.0),
-                    child: CustomPaint(
-                      size: const Size.square(34),
-                      painter: _MorphPainter(
-                        progress: _loading
-                            ? _loadingController.value
-                            : progress,
-                        color:
-                            widget.color ??
-                            Theme.of(context).colorScheme.primary,
-                        spinning: _loading,
+                    child: Transform.scale(
+                      scale: 0.72 + 0.28 * progress.clamp(0.0, 1.0),
+                      child: SolariumExpressiveLoader(
+                        color: loaderColor,
+                        size: 38,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
-}
-
-class _MorphPainter extends CustomPainter {
-  const _MorphPainter({
-    required this.progress,
-    required this.color,
-    required this.spinning,
-  });
-
-  final double progress;
-  final Color color;
-  final bool spinning;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.shortestSide * 0.39;
-    final phase = spinning ? progress * math.pi * 2 : 0;
-    final shape = (progress * 6).floor().clamp(0, 5);
-    final local = (progress * 6) - shape;
-    final points = <Offset>[];
-    for (var i = 0; i < 12; i++) {
-      final angle = -math.pi / 2 + i * math.pi * 2 / 12 + phase;
-      final circle = radius;
-      final clover = radius * (0.94 + 0.18 * (math.sin(angle * 2) + 1) / 2);
-      final diamond = radius * (0.72 + 0.38 * math.cos(angle).abs());
-      final starburst = radius * (i.isEven ? 1.20 : 0.48);
-      final pill = radius * (i % 3 == 0 ? 1.16 : 0.68);
-      final hexagon = radius * (i % 2 == 0 ? 1.05 : 0.90);
-      final values = [
-        circle,
-        clover,
-        diamond,
-        starburst,
-        pill,
-        hexagon,
-        circle,
-      ];
-      final from = values[shape];
-      final to = values[shape + 1];
-      final r = from + (to - from) * local;
-      points.add(center + Offset(math.cos(angle), math.sin(angle)) * r);
-    }
-    final path = Path()..moveTo(points.first.dx, points.first.dy);
-    for (final point in points.skip(1)) {
-      path.lineTo(point.dx, point.dy);
-    }
-    path.close();
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.fill,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _MorphPainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
 }

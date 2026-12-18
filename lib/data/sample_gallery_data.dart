@@ -58,7 +58,8 @@ class SampleGalleryData {
       final palette = _mosaicPalettes[(seed + i * 7) % _mosaicPalettes.length];
       final isVideo = mostlyVideo ? (i % 5 != 0) : (i % 14 == 3);
       final isGif = !isVideo && (i % 19 == 7);
-      final month = _months[(i * _months.length ~/ count).clamp(0, _months.length - 1)];
+      final month =
+          _months[(i * _months.length ~/ count).clamp(0, _months.length - 1)];
       final secs = 8 + ((i * 13 + seed) % 52);
       final mins = (i % 4);
       final duration = isVideo
@@ -98,7 +99,11 @@ class SampleGalleryData {
         dateRange: 'Mar 2021 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 0,
-        coverPalette: const [Color(0xFF931A15), Color(0xFF1F0303), Color(0xFFFF5C47)],
+        coverPalette: const [
+          Color(0xFF931A15),
+          Color(0xFF1F0303),
+          Color(0xFFFF5C47),
+        ],
         items: buildSampleMedia(albumId: 'softgrey', count: 120),
       ),
       AlbumItem(
@@ -110,7 +115,11 @@ class SampleGalleryData {
         dateRange: 'Jan 2019 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 1,
-        coverPalette: const [Color(0xFF1D6217), Color(0xFF0A2107), Color(0xFFE74C2A)],
+        coverPalette: const [
+          Color(0xFF1D6217),
+          Color(0xFF0A2107),
+          Color(0xFFE74C2A),
+        ],
         items: buildSampleMedia(albumId: 'vintage_radar', count: 144),
       ),
       AlbumItem(
@@ -122,7 +131,11 @@ class SampleGalleryData {
         dateRange: 'Feb 2020 – Nov 2026',
         latestDate: 'Nov 2026',
         coverStyle: 2,
-        coverPalette: const [Color(0xFF1951A5), Color(0xFF08224A), Color(0xFFE9F2FF)],
+        coverPalette: const [
+          Color(0xFF1951A5),
+          Color(0xFF08224A),
+          Color(0xFFE9F2FF),
+        ],
         items: buildSampleMedia(albumId: 'universal_studios', count: 126),
       ),
       AlbumItem(
@@ -134,7 +147,11 @@ class SampleGalleryData {
         dateRange: 'Jul 2018 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 3,
-        coverPalette: const [Color(0xFFF3ECE1), Color(0xFFB52B25), Color(0xFF2B211E)],
+        coverPalette: const [
+          Color(0xFFF3ECE1),
+          Color(0xFFB52B25),
+          Color(0xFF2B211E),
+        ],
         items: buildSampleMedia(albumId: 'tumblr_universe', count: 180),
         isPinned: true,
       ),
@@ -147,7 +164,11 @@ class SampleGalleryData {
         dateRange: 'May 2022 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 4,
-        coverPalette: const [Color(0xFF6B5343), Color(0xFF1E1916), Color(0xFFE7DFD8)],
+        coverPalette: const [
+          Color(0xFF6B5343),
+          Color(0xFF1E1916),
+          Color(0xFFE7DFD8),
+        ],
         items: buildSampleMedia(albumId: 'screenshots', count: 90),
       ),
       AlbumItem(
@@ -159,7 +180,11 @@ class SampleGalleryData {
         dateRange: 'Sep 2020 – Nov 2026',
         latestDate: 'Nov 2026',
         coverStyle: 5,
-        coverPalette: const [Color(0xFF194B3E), Color(0xFF071B17), Color(0xFF6CB59A)],
+        coverPalette: const [
+          Color(0xFF194B3E),
+          Color(0xFF071B17),
+          Color(0xFF6CB59A),
+        ],
         items: buildSampleMedia(albumId: 'random_radar', count: 108),
       ),
       AlbumItem(
@@ -171,7 +196,11 @@ class SampleGalleryData {
         dateRange: 'Aug 2023 – Oct 2026',
         latestDate: 'Oct 2026',
         coverStyle: 6,
-        coverPalette: const [Color(0xFFE0B428), Color(0xFF33240C), Color(0xFFCB342E)],
+        coverPalette: const [
+          Color(0xFFE0B428),
+          Color(0xFF33240C),
+          Color(0xFFCB342E),
+        ],
         items: buildSampleMedia(albumId: 'guest', count: 72),
       ),
       AlbumItem(
@@ -183,7 +212,11 @@ class SampleGalleryData {
         dateRange: 'Dec 2021 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 7,
-        coverPalette: const [Color(0xFF1A6FA8), Color(0xFF281915), Color(0xFFE8A44A)],
+        coverPalette: const [
+          Color(0xFF1A6FA8),
+          Color(0xFF281915),
+          Color(0xFFE8A44A),
+        ],
         items: buildSampleMedia(albumId: 'family_shoots', count: 74),
       ),
       AlbumItem(
@@ -195,7 +228,11 @@ class SampleGalleryData {
         dateRange: 'Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 8,
-        coverPalette: const [Color(0xFF303030), Color(0xFF0A0A0A), Color(0xFFC8C8C8)],
+        coverPalette: const [
+          Color(0xFF303030),
+          Color(0xFF0A0A0A),
+          Color(0xFFC8C8C8),
+        ],
         items: buildSampleMedia(albumId: 'documents', count: 1),
       ),
       AlbumItem(
@@ -207,7 +244,11 @@ class SampleGalleryData {
         dateRange: 'Apr 2022 – Nov 2026',
         latestDate: 'Nov 2026',
         coverStyle: 9,
-        coverPalette: const [Color(0xFF2A4A1F), Color(0xFF0B1708), Color(0xFFC8E39A)],
+        coverPalette: const [
+          Color(0xFF2A4A1F),
+          Color(0xFF0B1708),
+          Color(0xFFC8E39A),
+        ],
         items: buildSampleMedia(albumId: 'canva', count: 81),
       ),
       AlbumItem(
@@ -219,7 +260,11 @@ class SampleGalleryData {
         dateRange: 'Jan 2024 – Aug 2026',
         latestDate: 'Aug 2026',
         coverStyle: 10,
-        coverPalette: const [Color(0xFFA82C1B), Color(0xFF1E0B0C), Color(0xFFF37D4C)],
+        coverPalette: const [
+          Color(0xFFA82C1B),
+          Color(0xFF1E0B0C),
+          Color(0xFFF37D4C),
+        ],
         items: buildSampleMedia(albumId: 'book_covers', count: 14),
       ),
       // Video albums (shown under "Video albums" and "All")
@@ -232,8 +277,16 @@ class SampleGalleryData {
         dateRange: 'Mar 2022 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 0,
-        coverPalette: const [Color(0xFF3D1D72), Color(0xFF120826), Color(0xFFD68FFF)],
-        items: buildSampleMedia(albumId: 'cinema_reels', count: 54, mostlyVideo: true),
+        coverPalette: const [
+          Color(0xFF3D1D72),
+          Color(0xFF120826),
+          Color(0xFFD68FFF),
+        ],
+        items: buildSampleMedia(
+          albumId: 'cinema_reels',
+          count: 54,
+          mostlyVideo: true,
+        ),
         hasPhotos: false,
         hasVideos: true,
         isVideoAlbum: true,
@@ -247,8 +300,16 @@ class SampleGalleryData {
         dateRange: 'Jun 2023 – Nov 2026',
         latestDate: 'Nov 2026',
         coverStyle: 2,
-        coverPalette: const [Color(0xFF155C69), Color(0xFF071F26), Color(0xFF7BE2EA)],
-        items: buildSampleMedia(albumId: 'travel_clips', count: 45, mostlyVideo: true),
+        coverPalette: const [
+          Color(0xFF155C69),
+          Color(0xFF071F26),
+          Color(0xFF7BE2EA),
+        ],
+        items: buildSampleMedia(
+          albumId: 'travel_clips',
+          count: 45,
+          mostlyVideo: true,
+        ),
         hasPhotos: false,
         hasVideos: true,
         isVideoAlbum: true,
@@ -262,8 +323,16 @@ class SampleGalleryData {
         dateRange: 'Oct 2024 – Dec 2026',
         latestDate: 'Dec 2026',
         coverStyle: 5,
-        coverPalette: const [Color(0xFF7D1B54), Color(0xFF21071A), Color(0xFFFF88CA)],
-        items: buildSampleMedia(albumId: 'music_visuals', count: 36, mostlyVideo: true),
+        coverPalette: const [
+          Color(0xFF7D1B54),
+          Color(0xFF21071A),
+          Color(0xFFFF88CA),
+        ],
+        items: buildSampleMedia(
+          albumId: 'music_visuals',
+          count: 36,
+          mostlyVideo: true,
+        ),
         hasPhotos: false,
         hasVideos: true,
         isVideoAlbum: true,

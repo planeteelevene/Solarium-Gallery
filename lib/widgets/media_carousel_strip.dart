@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photo_manager/photo_manager.dart';
 
 import '../models/gallery_models.dart';
 import '../services/device_media_service.dart';
@@ -100,7 +100,7 @@ class _MediaCarouselStripState extends State<MediaCarouselStrip> {
 
   double _localScrub = 0.0;
   bool _isDragging = false;
-  int _warmRequest = 0;
+  int _lastWarmedIndex = -1;
 
   @override
   void initState() {
@@ -110,17 +110,17 @@ class _MediaCarouselStripState extends State<MediaCarouselStrip> {
   }
 
   void _warmNearby(int centerIndex) {
-    final request = ++_warmRequest;
-    final start = math.max(0, centerIndex - 3);
-    final end = math.min(widget.items.length - 1, centerIndex + 3);
+    if (centerIndex == _lastWarmedIndex || widget.items.isEmpty) return;
+    _lastWarmedIndex = centerIndex;
+    final start = math.max(0, centerIndex - 6);
+    final end = math.min(widget.items.length - 1, centerIndex + 6);
+    final assets = <AssetEntity>[];
     for (var index = start; index <= end; index++) {
       final asset = widget.items[index].assetEntity;
-      if (asset == null) continue;
-      unawaited(() async {
-        final bytes = await DeviceThumbnailCache.warm(asset, size: 96);
-        if (!mounted || request != _warmRequest || bytes == null) return;
-        await precacheImage(MemoryImage(bytes), context);
-      }());
+      if (asset != null) assets.add(asset);
+    }
+    if (assets.isNotEmpty) {
+      DeviceFullImage.warmGridBatch(assets, 96);
     }
   }
 
@@ -246,8 +246,7 @@ class _MediaCarouselStripState extends State<MediaCarouselStrip> {
     final dist = offsetSlots.abs();
     final centerHighlightFactor = (1.0 - dist).clamp(0.0, 1.0);
 
-    final thumbWidth = 32.0 + (12.0 * centerHighlightFactor);
-    final thumbHeight = 42.0 + (12.0 * centerHighlightFactor);
+    final thumbScale = 0.74 + (0.26 * centerHighlightFactor);
     final opacity = (1.0 - ((dist - 2.6).clamp(0.0, 1.2) / 1.2)).clamp(
       0.0,
       1.0,
@@ -258,36 +257,30 @@ class _MediaCarouselStripState extends State<MediaCarouselStrip> {
         ? 0.0
         : offsetSlots.sign * (6.0 * (1.0 - centerHighlightFactor));
     final dx =
-        (stripWidth / 2) +
-        (offsetSlots * _slotStepWidth) +
-        spreadPush -
-        (thumbWidth / 2);
+        (stripWidth / 2) + (offsetSlots * _slotStepWidth) + spreadPush - 22.0;
 
     return Positioned(
-      left: dx,
-      child: KeyedSubtree(
-        key: ValueKey(widget.items[index].id),
-        child: Opacity(
-          opacity: opacity,
-          child: GestureDetector(
-            onTap: () => widget.onTapIndex(index),
-            child: RepaintBoundary(
-              child: Container(
-                width: thumbWidth,
-                height: thumbHeight,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(
-                    centerHighlightFactor > 0.5 ? 8 : 7,
-                  ),
-                ),
+      key: ValueKey(widget.items[index].id),
+      left: 0,
+      child: Transform.translate(
+        offset: Offset(dx, 0),
+        child: Transform.scale(
+          scale: thumbScale,
+          child: Opacity(
+            opacity: opacity,
+            child: GestureDetector(
+              onTap: () => widget.onTapIndex(index),
+              child: RepaintBoundary(
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(
-                    centerHighlightFactor > 0.5 ? 8 : 7,
-                  ),
-                  child: MediaArtworkTile(
-                    item: widget.items[index],
-                    showBadges: false,
-                    thumbnailSize: 96,
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 44,
+                    height: 54,
+                    child: MediaArtworkTile(
+                      item: widget.items[index],
+                      showBadges: false,
+                      thumbnailSize: 96,
+                    ),
                   ),
                 ),
               ),

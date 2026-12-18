@@ -196,7 +196,7 @@ class _PhotoCoverPickerSheetState extends State<_PhotoCoverPickerSheet> {
                               child: MediaArtworkTile(
                                 item: photo,
                                 borderRadius: 8,
-                                thumbnailSize: 128,
+                                thumbnailSize: 360,
                                 showBadges: false,
                               ),
                             ),

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'l10n/solarium_strings.dart';
 import 'models/gallery_models.dart';
 import 'screens/albums_screen.dart';
 import 'state/gallery_controller.dart';
@@ -12,6 +13,8 @@ import 'widgets/transfer_progress_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache.maximumSize = 4000;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 256 << 20;
   final imageCache = PaintingBinding.instance.imageCache;
   imageCache.maximumSize = 1500;
   imageCache.maximumSizeBytes = 250 << 20;
@@ -49,9 +52,13 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
 
   late AppThemeOption _themeOption;
   late Color _accentColor;
+  Color? _surfaceGreyColor;
   late bool _amoledPitchBlack;
+  late String _appLanguage;
   late bool _materialYouDynamic;
   late String _appFont;
+  String? _customFontName;
+  String? _customFontPath;
 
   @override
   void initState() {
@@ -81,18 +88,26 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
   void _syncThemeFields(AppSettings s) {
     _themeOption = s.themeOption;
     _accentColor = s.accentColor;
+    _surfaceGreyColor = s.surfaceGreyColor;
     _amoledPitchBlack = s.amoledPitchBlack;
+    _appLanguage = s.appLanguage;
     _materialYouDynamic = s.materialYouDynamic;
     _appFont = s.appFont;
+    _customFontName = s.customFontName;
+    _customFontPath = s.customFontPath;
   }
 
   void _onControllerChanged() {
     final s = _controller.settings;
     if (s.themeOption != _themeOption ||
         s.accentColor.toARGB32() != _accentColor.toARGB32() ||
+        s.surfaceGreyColor?.toARGB32() != _surfaceGreyColor?.toARGB32() ||
         s.amoledPitchBlack != _amoledPitchBlack ||
+        s.appLanguage != _appLanguage ||
         s.materialYouDynamic != _materialYouDynamic ||
-        s.appFont != _appFont) {
+        s.appFont != _appFont ||
+        s.customFontName != _customFontName ||
+        s.customFontPath != _customFontPath) {
       if (mounted) {
         setState(() {
           _syncThemeFields(s);
@@ -114,6 +129,8 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused) {
       unawaited(_controller.flushPersistence());
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(_controller.refreshMediaIfPermitted());
     }
   }
 
@@ -129,6 +146,7 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
     return MaterialApp(
       title: 'Solarium Gallery',
       debugShowCheckedModeBanner: false,
+      locale: SolariumStrings.localeFor(settings.appLanguage),
       scaffoldMessengerKey: _messengerKey,
       themeMode: themeMode,
       theme: SolariumTheme.buildTheme(settings, Brightness.light),

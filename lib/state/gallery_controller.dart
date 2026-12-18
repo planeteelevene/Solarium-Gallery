@@ -12,9 +12,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../services/device_media_service.dart';
 import '../services/file_activity_notifications.dart';
+import '../theme/solarium_theme.dart';
+import '../utils/search_matcher.dart';
 
 List<String> _sortExploreRecordIds(List<Map<String, Object?>> records) {
   records.sort((a, b) {
@@ -87,10 +90,17 @@ class GalleryController extends ChangeNotifier {
       hasVideos: entry['hasVideos'] as bool? ?? false,
       isVideoAlbum: entry['isVideoAlbum'] as bool? ?? false,
       isPinned: entry['isPinned'] as bool? ?? false,
+      relativePath: entry['relativePath'] as String?,
       cachedCoverPath:
           entry['resolvedCoverFilePath'] as String? ??
-          entry['coverPath'] as String?,
+          entry['coverPath'] as String? ??
+          entry['coverOverridePath'] as String?,
+      coverOverridePath: entry['coverOverridePath'] as String?,
       customCoverAssetId: entry['customCoverAssetId'] as String?,
+      isCustomCoverLocked:
+          entry['isCustomCoverLocked'] as bool? ??
+          (((entry['customCoverAssetId'] as String?)?.isNotEmpty ?? false) ||
+              ((entry['coverOverridePath'] as String?)?.isNotEmpty ?? false)),
     );
   }
 
@@ -129,12 +139,92 @@ class GalleryController extends ChangeNotifier {
   final Set<String> _hiddenAlbumPaths = <String>{};
   final Set<String> _excludedAlbumIds = <String>{};
   final Set<String> _excludedAlbumPaths = <String>{};
+  final Map<String, ({String name, String path, int mediaCount})>
+  _excludedFolderMeta =
+      <String, ({String name, String path, int mediaCount})>{};
 
   AppSettings _settings = const AppSettings();
   AlbumFilter _albumFilter = AlbumFilter.photoAlbums;
   AlbumSortMode _albumSortMode = AlbumSortMode.custom;
   bool _sortAscending = true;
   List<String> _customAlbumOrderIds = <String>[];
+  static const defaultVideoButtonOrder = <String>[
+    'back',
+    'prev',
+    'rewind',
+    'play',
+    'forward',
+    'next',
+    'more',
+  ];
+  static const defaultVideoUtilityOrder = <String>[
+    'speed',
+    'loop',
+    'bgplay',
+    'pip',
+    'rotate',
+    'lock',
+  ];
+  List<String> _videoButtonOrder = defaultVideoButtonOrder;
+  List<String> _videoUtilityOrder = defaultVideoUtilityOrder;
+  static const maxViewerShortcuts = 2;
+  List<String> _viewerShortcuts = const <String>[];
+  List<String> get viewerShortcuts => _viewerShortcuts;
+
+  void toggleViewerShortcut(String id) {
+    final next = [..._viewerShortcuts];
+    if (!next.remove(id)) {
+      next.add(id);
+      while (next.length > maxViewerShortcuts) {
+        next.removeAt(0);
+      }
+    }
+    _viewerShortcuts = next;
+    _preferences?.setStringList('settings.viewerShortcuts', next);
+    notifyListeners();
+  }
+
+  void resetViewerShortcuts() {
+    _viewerShortcuts = const <String>[];
+    _preferences?.remove('settings.viewerShortcuts');
+    notifyListeners();
+  }
+
+  List<String> get videoButtonOrder => _videoButtonOrder;
+  List<String> get videoUtilityOrder => _videoUtilityOrder;
+
+  static List<String> _sanitizeOrder(List<String>? saved, List<String> base) {
+    final result = (saved ?? const <String>[]).where(base.contains);
+    final unique = <String>[];
+    for (final id in result) {
+      if (!unique.contains(id)) unique.add(id);
+    }
+    for (final id in base) {
+      if (!unique.contains(id)) unique.add(id);
+    }
+    return unique;
+  }
+
+  void setVideoButtonOrder(List<String> order) {
+    _videoButtonOrder = _sanitizeOrder(order, defaultVideoButtonOrder);
+    _preferences?.setStringList('settings.videoButtonOrder', _videoButtonOrder);
+    notifyListeners();
+  }
+
+  void setVideoUtilityOrder(List<String> order) {
+    _videoUtilityOrder = _sanitizeOrder(order, defaultVideoUtilityOrder);
+    _preferences?.setStringList(
+      'settings.videoUtilityOrder',
+      _videoUtilityOrder,
+    );
+    notifyListeners();
+  }
+
+  void resetVideoButtonLayout() {
+    setVideoButtonOrder(defaultVideoButtonOrder);
+    setVideoUtilityOrder(defaultVideoUtilityOrder);
+  }
+
   List<String> _customAlbumOrderPaths = <String>[];
   int _albumGridColumns = 4;
   int _exploreGridColumns = 4;
@@ -157,10 +247,25 @@ class GalleryController extends ChangeNotifier {
   int _exploreVisibleCount = 90;
   final List<MediaItem> _exploreMediaItems = <MediaItem>[];
   List<String> _persistedExploreIds = <String>[];
+  final List<AlbumItem> _userCreatedFolders = <AlbumItem>[];
+  final Map<String, String> _customAlbumTitles = <String, String>{};
+  final Map<String, String> _customMediaTitles = <String, String>{};
+  final Map<String, Set<String>> _albumTitleAliases = <String, Set<String>>{};
+  final Map<String, Set<String>> _mediaTitleAliases = <String, Set<String>>{};
+  final Map<String, AssetEntity> _lockedCoverAssets = <String, AssetEntity>{};
+  final Map<String, MediaItem> _lockedCoverItems = <String, MediaItem>{};
+  final Map<String, String> _pendingMissingLockedCovers = <String, String>{};
+  bool _isDisposed = false;
+  bool _verifyingLockedCovers = false;
   bool _showNavigationHint = true;
+  bool _mediaObserverStarted = false;
+  Timer? _mediaChangeDebounce;
+  bool _isRefreshingMedia = false;
+  DateTime? _suppressMediaRefreshUntil;
   SharedPreferences? _preferences;
   Future<void>? _persistenceLoad;
   final List<Map<String, String>> _importedFonts = <Map<String, String>>[];
+  final Set<String> _loadedFontFamilies = <String>{};
 
   List<Map<String, String>> get importedFonts =>
       List<Map<String, String>>.unmodifiable(_importedFonts);
@@ -178,6 +283,8 @@ class GalleryController extends ChangeNotifier {
   bool _isBackgroundPlayEnabled = false;
   Timer? _mediaSessionSyncTimer;
   VoidCallback? _activeViewerOpener;
+  String? _cachedMediaSessionArtworkId;
+  Uint8List? _cachedMediaSessionArtwork;
 
   VideoPlayerController? get activeVideoController => _activeVideoController;
   List<MediaItem> get activeVideoItems =>
@@ -187,6 +294,19 @@ class GalleryController extends ChangeNotifier {
   MediaItem? get activeVideoItem =>
       _activeVideoItems.isEmpty ? null : _activeVideoItems[_activeVideoIndex];
   bool get isBackgroundPlayEnabled => _isBackgroundPlayEnabled;
+
+  @visibleForTesting
+  void setActiveVideoForTest(
+    VideoPlayerController? player,
+    List<MediaItem> items, {
+    int index = 0,
+    String albumTitle = 'Videos',
+  }) {
+    _activeVideoController = player;
+    _activeVideoItems = items;
+    _activeVideoIndex = index;
+    _activeVideoAlbumTitle = albumTitle;
+  }
 
   set activeViewerOpener(VoidCallback? opener) => _activeViewerOpener = opener;
 
@@ -217,8 +337,16 @@ class GalleryController extends ChangeNotifier {
     final assetFile = await playable[safeIndex].assetEntity!.file;
     if (assetFile == null) return null;
     final old = _activeVideoController;
+    final lowerPath = assetFile.path.toLowerCase();
+    // VP9/WebM software decoders hand the texture path padded buffers, which
+    // shows up as a green strip; a native surface view renders them correctly.
+    final useSurfaceView =
+        lowerPath.endsWith('.webm') || lowerPath.endsWith('.mkv');
     final player = VideoPlayerController.file(
       assetFile,
+      viewType: useSurfaceView
+          ? VideoViewType.platformView
+          : VideoViewType.textureView,
       videoPlayerOptions: VideoPlayerOptions(
         allowBackgroundPlayback: true,
         mixWithOthers: false,
@@ -227,21 +355,57 @@ class GalleryController extends ChangeNotifier {
     try {
       await player.initialize();
       var loopRestartInFlight = false;
-      player.addListener(() {
+      var lastObservedPos = Duration.zero;
+      var stallTicks = 0;
+      Future<void> checkLoopBoundary() async {
         final value = player.value;
-        if (!value.isInitialized || !value.isLooping || loopRestartInFlight) {
+        if (!value.isInitialized || !value.isLooping || loopRestartInFlight)
+          return;
+        final duration = value.duration;
+        if (duration <= Duration.zero) return;
+        final pos = await player.position ?? value.position;
+        final nearEnd =
+            value.isCompleted ||
+            pos >= duration - const Duration(milliseconds: 350);
+        final stalledNearEnd =
+            !value.isPlaying &&
+            pos > Duration.zero &&
+            pos >= duration - const Duration(milliseconds: 800);
+        if (pos == lastObservedPos &&
+            pos > Duration.zero &&
+            pos >= duration - const Duration(milliseconds: 800)) {
+          stallTicks++;
+        } else {
+          stallTicks = 0;
+        }
+        lastObservedPos = pos;
+        if (nearEnd || stalledNearEnd || stallTicks >= 2) {
+          loopRestartInFlight = true;
+          stallTicks = 0;
+          try {
+            await player.seekTo(Duration.zero);
+            if (player.value.isLooping) await player.play();
+          } finally {
+            loopRestartInFlight = false;
+          }
+        }
+      }
+
+      final loopWatchdog = Timer.periodic(const Duration(milliseconds: 250), (
+        _,
+      ) {
+        if (_activeVideoController != player) return;
+        unawaited(checkLoopBoundary());
+      });
+      player.addListener(() {
+        if (_activeVideoController != player) {
+          loopWatchdog.cancel();
           return;
         }
-        final duration = value.duration;
-        if (duration > Duration.zero &&
-            value.position >= duration - const Duration(milliseconds: 150)) {
-          loopRestartInFlight = true;
-          unawaited(
-            player.seekTo(Duration.zero).whenComplete(() {
-              loopRestartInFlight = false;
-            }),
-          );
+        if (!player.value.isLooping && player.value.isCompleted) {
+          unawaited(_syncMediaSession());
         }
+        unawaited(checkLoopBoundary());
       });
       await player.seekTo(Duration.zero);
       await player.setLooping(true);
@@ -262,21 +426,18 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> stopActiveVideoPlayback() async {
-    final wasActiveVideo =
-        _activeVideoController != null &&
-        activeVideoItem?.assetEntity?.type == AssetType.video;
     _mediaSessionSyncTimer?.cancel();
     _mediaSessionSyncTimer = null;
     final player = _activeVideoController;
     _activeVideoController = null;
     _activeVideoItems = const <MediaItem>[];
     _activeVideoIndex = 0;
+    _cachedMediaSessionArtworkId = null;
+    _cachedMediaSessionArtwork = null;
     await player?.pause();
     await player?.dispose();
-    if (wasActiveVideo) {
-      await const MethodChannel('solarium/device_storage')
-          .invokeMethod<void>('setBackgroundPlayback', {'enabled': false});
-    }
+    await const MethodChannel('solarium/device_storage')
+        .invokeMethod<void>('setBackgroundPlayback', {'enabled': false});
     notifyListeners();
   }
 
@@ -301,45 +462,108 @@ class GalleryController extends ChangeNotifier {
   Future<void> _syncMediaSession() async {
     final player = _activeVideoController;
     final item = activeVideoItem;
+    if (!_isBackgroundPlayEnabled) return;
     if (player == null ||
         item == null ||
         item.assetEntity?.type != AssetType.video ||
         !player.value.isInitialized) {
       return;
     }
-    Uint8List? artwork;
-    try {
-      artwork = await item.assetEntity?.thumbnailDataWithSize(
-        const ThumbnailSize.square(512),
-        quality: 88,
-      );
-    } catch (_) {}
     final value = player.value;
+    final concluded =
+        !value.isLooping &&
+        (value.isCompleted ||
+            (value.duration > Duration.zero &&
+                value.position >= value.duration &&
+                !value.isPlaying));
+    if (concluded) {
+      await const MethodChannel('solarium/device_storage')
+          .invokeMethod<void>('setBackgroundPlayback', {'enabled': false});
+      return;
+    }
+    Uint8List? artwork;
+    if (_cachedMediaSessionArtworkId == item.id) {
+      artwork = _cachedMediaSessionArtwork;
+    } else {
+      try {
+        artwork = await item.assetEntity?.thumbnailDataWithSize(
+          const ThumbnailSize.square(512),
+          quality: 88,
+        );
+      } catch (_) {}
+      if (_activeVideoController != player || !player.value.isInitialized) {
+        return;
+      }
+      _cachedMediaSessionArtworkId = item.id;
+      _cachedMediaSessionArtwork = artwork;
+    }
+    if (_activeVideoController != player || !player.value.isInitialized) {
+      return;
+    }
+    final liveValue = player.value;
     await _mediaSessionChannel.invokeMethod<void>('updatePlaybackState', {
       'title': item.title,
       'artist': _activeVideoAlbumTitle,
-      'durationMs': value.duration.inMilliseconds,
-      'positionMs': value.position.inMilliseconds,
-      'playing': value.isPlaying,
-      'speed': value.isPlaying ? value.playbackSpeed : 0.0,
+      'durationMs': liveValue.duration.inMilliseconds,
+      'positionMs': liveValue.position.inMilliseconds,
+      'playing': liveValue.isPlaying,
+      'speed': liveValue.isPlaying ? liveValue.playbackSpeed : 0.0,
       'artwork': artwork,
     });
+  }
+
+  Future<void> toggleActiveVideoPlayPause() async {
+    final player = _activeVideoController;
+    if (player == null || !player.value.isInitialized) return;
+    final val = player.value;
+    final atEnd =
+        val.isCompleted ||
+        (val.duration > Duration.zero &&
+            val.position >= val.duration - const Duration(milliseconds: 150));
+    if (val.isPlaying && !atEnd) {
+      await player.pause();
+    } else {
+      await _playPlayerHandlingEnd(player);
+    }
+    await _syncMediaSession();
+    _safeNotify();
+  }
+
+  Future<void> _playPlayerHandlingEnd(VideoPlayerController? player) async {
+    if (player == null || !player.value.isInitialized) return;
+    final val = player.value;
+    final atEnd =
+        val.isCompleted ||
+        (val.duration > Duration.zero &&
+            val.position >= val.duration - const Duration(milliseconds: 150));
+    if (atEnd && _activeVideoItems.isNotEmpty) {
+      await switchActiveVideo(0);
+      return;
+    }
+    await player.play();
   }
 
   Future<void> _handleMediaSessionCall(MethodCall call) async {
     final player = _activeVideoController;
     switch (call.method) {
       case 'onPlayPause':
-        if (player?.value.isPlaying == true) {
+        final val = player?.value;
+        final atEnd =
+            val != null &&
+            (val.isCompleted ||
+                (val.duration > Duration.zero &&
+                    val.position >=
+                        val.duration - const Duration(milliseconds: 150)));
+        if (val?.isPlaying == true && !atEnd) {
           await player?.pause();
         } else {
-          await player?.play();
+          await _playPlayerHandlingEnd(player);
         }
         await _syncMediaSession();
         notifyListeners();
         break;
       case 'onPlay':
-        await player?.play();
+        await _playPlayerHandlingEnd(player);
         await _syncMediaSession();
         notifyListeners();
         break;
@@ -377,10 +601,10 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> _switchActiveVideo(int delta) async {
-    if (_activeVideoItems.isEmpty) return;
+  Future<bool> switchActiveVideo(int delta) async {
+    if (_activeVideoItems.isEmpty) return false;
     final next = _activeVideoIndex + delta;
-    if (next < 0 || next >= _activeVideoItems.length) return;
+    if (next < 0 || next >= _activeVideoItems.length) return false;
     final items = _activeVideoItems;
     final title = _activeVideoAlbumTitle;
     await startActiveVideoPlayback(
@@ -388,7 +612,10 @@ class GalleryController extends ChangeNotifier {
       index: next,
       albumTitle: title,
     );
+    return true;
   }
+
+  Future<void> _switchActiveVideo(int delta) => switchActiveVideo(delta);
 
   double getTabScrollOffset(MainNavTab tab) => _tabScrollOffsets[tab] ?? 0.0;
 
@@ -472,9 +699,66 @@ class GalleryController extends ChangeNotifier {
   List<MediaItem> get vaultItems => List.unmodifiable(_vaultItems);
   List<DiscoveredDirectory> get discoveredDirectories =>
       List.unmodifiable(_discoveredDirectories);
-  List<DiscoveredDirectory> get excludedDirectories => List.unmodifiable(
-    _discoveredDirectories.where((directory) => directory.isExcluded),
-  );
+  List<DiscoveredDirectory> get excludedDirectories {
+    final byNorm = <String, DiscoveredDirectory>{};
+    for (final d in _discoveredDirectories) {
+      final norm = _normalizeAlbumPath(d.path);
+      if (norm.isEmpty) continue;
+      if (d.isExcluded || _isPathExcluded(d.path)) {
+        byNorm[norm] = d.isExcluded ? d : d.copyWith(isExcluded: true);
+      }
+    }
+    void collectAlbumIfExcluded(AlbumItem album) {
+      final rawPath = album.relativePath;
+      final isExcl =
+          album.isExcluded ||
+          _excludedAlbumIds.contains(album.id) ||
+          _isPathExcluded(rawPath);
+      if (isExcl) {
+        final fallbackPath = (rawPath != null && rawPath.trim().isNotEmpty)
+            ? rawPath.trim()
+            : album.title;
+        final norm = _normalizeAlbumPath(fallbackPath);
+        if (norm.isNotEmpty) {
+          byNorm.putIfAbsent(
+            norm,
+            () => DiscoveredDirectory(
+              name: album.title,
+              path: fallbackPath,
+              mediaCount: album.displayItemCount,
+              isExcluded: true,
+            ),
+          );
+        }
+      }
+      for (final child in album.groupedAlbums) {
+        collectAlbumIfExcluded(child);
+      }
+    }
+
+    for (final album in _albums) {
+      collectAlbumIfExcluded(album);
+    }
+    for (final norm in <String>{
+      ..._excludedDirectoryPaths,
+      ..._excludedAlbumPaths,
+    }) {
+      if (norm.isEmpty || byNorm.containsKey(norm)) continue;
+      final meta = _excludedFolderMeta[norm];
+      final fallbackName =
+          norm.split('/').where((s) => s.isNotEmpty).lastOrNull ?? 'Folder';
+      byNorm[norm] = DiscoveredDirectory(
+        name: meta?.name.isNotEmpty == true ? meta!.name : fallbackName,
+        path: meta?.path.isNotEmpty == true ? meta!.path : norm,
+        mediaCount: meta?.mediaCount ?? 0,
+        isExcluded: true,
+      );
+    }
+    final list = byNorm.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return List.unmodifiable(list);
+  }
+
   List<AlbumItem> get hiddenAlbums => List.unmodifiable(
     _albums.where((album) => album.isHidden && !album.isExcluded),
   );
@@ -489,6 +773,23 @@ class GalleryController extends ChangeNotifier {
 
   List<AlbumItem> get allAlbums => List.unmodifiable(_albums);
 
+  AlbumItem? findAlbumById(String albumId) {
+    final direct = _albums.where((a) => a.id == albumId).firstOrNull;
+    if (direct != null) return direct;
+    AlbumItem? search(List<AlbumItem> list) {
+      for (final item in list) {
+        if (item.id == albumId) return item;
+        if (item.groupedAlbums.isNotEmpty) {
+          final nested = search(item.groupedAlbums);
+          if (nested != null) return nested;
+        }
+      }
+      return null;
+    }
+
+    return search(_albums) ?? search(visibleAlbums);
+  }
+
   List<AlbumItem> get visibleAlbums => _visibleAlbumProjection(_albums);
 
   List<AlbumItem> get ignoredAlbums =>
@@ -502,19 +803,94 @@ class GalleryController extends ChangeNotifier {
   bool get hasMoreExploreItems =>
       _exploreVisibleCount < _exploreMediaItems.length;
 
-  static String _normalizeAlbumPath(String path) => path
-      .trim()
-      .replaceAll('\\', '/')
-      .replaceAll(RegExp(r'/+'), '/')
-      .replaceFirst(RegExp(r'^/'), '')
-      .toLowerCase();
+  static const Set<String> _standardRootDirs = <String>{
+    'dcim',
+    'pictures',
+    'movies',
+    'download',
+    'downloads',
+    'documents',
+    'music',
+    'podcasts',
+    'audiobooks',
+    'recordings',
+    'alarms',
+    'notifications',
+    'ringtones',
+    'android',
+  };
+
+  static String _normalizeAlbumPath(String path) {
+    var norm = path
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+'), '/')
+        .replaceFirst(RegExp(r'^/+'), '')
+        .replaceFirst(RegExp(r'/+$'), '')
+        .toLowerCase();
+    norm = norm.replaceFirst(RegExp(r'^storage/emulated/\d+/'), '');
+    norm = norm.replaceFirst(RegExp(r'^sdcard/'), '');
+    return norm;
+  }
+
+  static String _cleanDisplayRelativePath(String path) {
+    return path
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+'), '/')
+        .replaceFirst(RegExp(r'^/+'), '')
+        .replaceFirst(RegExp(r'/+$'), '')
+        .replaceFirst(
+          RegExp(r'^storage/emulated/\d+/', caseSensitive: false),
+          '',
+        )
+        .replaceFirst(RegExp(r'^sdcard/', caseSensitive: false), '');
+  }
+
+  static ({String key, String title, String displayPath})? _nestedParentInfo(
+    String? relativePath,
+  ) {
+    if (relativePath == null || relativePath.trim().isEmpty) return null;
+    final cleaned = _cleanDisplayRelativePath(relativePath);
+    final parts = cleaned.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.length < 2) return null;
+    final parentParts = parts.sublist(0, parts.length - 1);
+    final parentLower = parentParts.map((p) => p.toLowerCase()).join('/');
+    if (parentParts.length == 1 && _standardRootDirs.contains(parentLower)) {
+      return null;
+    }
+    return (
+      key: parentLower,
+      title: parentParts.last,
+      displayPath: parentParts.join('/'),
+    );
+  }
+
+  bool _isPathExcluded(String? rawPath) {
+    if (rawPath == null || rawPath.trim().isEmpty) return false;
+    final norm = _normalizeAlbumPath(rawPath);
+    if (norm.isEmpty) return false;
+    for (final excluded in _excludedDirectoryPaths) {
+      if (norm == excluded || norm.startsWith('$excluded/')) return true;
+    }
+    for (final excluded in _excludedAlbumPaths) {
+      if (norm == excluded || norm.startsWith('$excluded/')) return true;
+    }
+    return false;
+  }
 
   Future<String?> _albumPath(AlbumItem album) async {
     try {
-      final path = await album.pathEntity?.relativePathAsync;
+      final path =
+          (await album.pathEntity?.relativePathAsync)?.trim().isNotEmpty == true
+          ? await album.pathEntity?.relativePathAsync
+          : album.relativePath;
       if (path == null || path.trim().isEmpty) return null;
       return _normalizeAlbumPath(path);
     } catch (_) {
+      if (album.relativePath != null && album.relativePath!.trim().isNotEmpty) {
+        return _normalizeAlbumPath(album.relativePath!);
+      }
       return null;
     }
   }
@@ -523,20 +899,37 @@ class GalleryController extends ChangeNotifier {
     return _hiddenAlbumIds.contains(album.id) ||
         _excludedAlbumIds.contains(album.id) ||
         album.isHidden ||
-        album.isExcluded;
+        album.isExcluded ||
+        _isPathExcluded(album.relativePath);
+  }
+
+  static int _naturalCompare(String a, String b) {
+    final re = RegExp(r'(\d+|\D+)');
+    final ma = re.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
+    final mb = re.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+    final len = math.min(ma.length, mb.length);
+    for (var i = 0; i < len; i++) {
+      final na = int.tryParse(ma[i]);
+      final nb = int.tryParse(mb[i]);
+      final cmp = (na != null && nb != null)
+          ? na.compareTo(nb)
+          : ma[i].compareTo(mb[i]);
+      if (cmp != 0) return cmp;
+    }
+    return ma.length.compareTo(mb.length);
   }
 
   List<AlbumItem> _visibleAlbumProjection(Iterable<AlbumItem> source) {
-    final result = <AlbumItem>[];
+    final flatOrManual = <AlbumItem>[];
     for (final album in source) {
       if (_isPersistentlyHiddenOrExcluded(album)) continue;
       if (!album.isGroup) {
-        result.add(album);
+        flatOrManual.add(album);
         continue;
       }
       final children = _visibleAlbumProjection(album.groupedAlbums);
       if (children.isEmpty) continue;
-      result.add(
+      flatOrManual.add(
         album.copyWith(
           groupedAlbums: children,
           displayItemCount: children.fold<int>(
@@ -546,7 +939,135 @@ class GalleryController extends ChangeNotifier {
         ),
       );
     }
-    return result;
+
+    // Group leaf subfolders that share a nested non-root parent directory
+    // (for example, Show/Season 1, Show/Season 2, Show/Season 3) into a
+    // hierarchical parent album group.
+    final byNestedParent = <String, List<AlbumItem>>{};
+    final parentMeta = <String, ({String title, String displayPath})>{};
+    final pathToAlbum = <String, AlbumItem>{};
+    for (final item in flatOrManual) {
+      if (item.isGroup) continue;
+      final rel = item.relativePath;
+      if (rel != null && rel.trim().isNotEmpty) {
+        pathToAlbum[_normalizeAlbumPath(rel)] = item;
+      }
+      final info = _nestedParentInfo(rel);
+      if (info != null) {
+        byNestedParent.putIfAbsent(info.key, () => <AlbumItem>[]).add(item);
+        parentMeta[info.key] = (
+          title: info.title,
+          displayPath: info.displayPath,
+        );
+      }
+    }
+
+    final groupedParentKeys = <String>{
+      for (final entry in byNestedParent.entries)
+        if (entry.value.length >= 2 || pathToAlbum.containsKey(entry.key))
+          entry.key,
+    };
+    if (groupedParentKeys.isEmpty) return flatOrManual;
+
+    final emittedGroupKeys = <String>{};
+    final groupedResult = <AlbumItem>[];
+    for (final item in flatOrManual) {
+      if (item.isGroup) {
+        groupedResult.add(item);
+        continue;
+      }
+      final itemNorm = item.relativePath != null
+          ? _normalizeAlbumPath(item.relativePath!)
+          : null;
+      final info = _nestedParentInfo(item.relativePath);
+      final targetParentKey =
+          (itemNorm != null && groupedParentKeys.contains(itemNorm))
+          ? itemNorm
+          : (info != null && groupedParentKeys.contains(info.key))
+          ? info.key
+          : null;
+      if (targetParentKey == null) {
+        groupedResult.add(item);
+        continue;
+      }
+      if (!emittedGroupKeys.add(targetParentKey)) continue;
+
+      final groupId = 'dirgroup:$targetParentKey';
+      if (_excludedAlbumIds.contains(groupId) ||
+          _hiddenAlbumIds.contains(groupId) ||
+          _isPathExcluded(targetParentKey)) {
+        continue;
+      }
+
+      final members = <AlbumItem>[
+        if (pathToAlbum[targetParentKey] != null) pathToAlbum[targetParentKey]!,
+        ...byNestedParent[targetParentKey] ?? const <AlbumItem>[],
+      ]..sort((a, b) => _naturalCompare(a.title, b.title));
+      if (members.isEmpty) continue;
+
+      final meta = parentMeta[targetParentKey];
+      final customTitle = _customAlbumTitles[groupId];
+      final groupTitle = (customTitle != null && customTitle.isNotEmpty)
+          ? customTitle
+          : (meta?.title ??
+                pathToAlbum[targetParentKey]?.title ??
+                members.first.title);
+      final totalCount = members.fold<int>(
+        0,
+        (sum, m) => sum + m.displayItemCount,
+      );
+      final totalSizeMb = members.fold<double>(
+        0,
+        (sum, m) => sum + m.sizeBytesMb,
+      );
+      final firstLead = members.first;
+      final groupLockedState = _readLockedCoverForId(groupId);
+      final useGroupLock = groupLockedState.isLocked;
+      final lockedAsset = useGroupLock && groupLockedState.coverId != null
+          ? _lockedCoverAssets[groupLockedState.coverId!]
+          : null;
+      final lockedItem = useGroupLock && groupLockedState.coverId != null
+          ? _lockedCoverItems[groupLockedState.coverId!]
+          : null;
+      groupedResult.add(
+        AlbumItem(
+          id: groupId,
+          title: groupTitle,
+          displayItemCount: totalCount,
+          displaySize: totalSizeMb >= 1024
+              ? '${(totalSizeMb / 1024).toStringAsFixed(1)} GB'
+              : (totalSizeMb > 0 ? '${totalSizeMb.round()} MB' : ''),
+          sizeBytesMb: totalSizeMb,
+          dateRange: firstLead.dateRange,
+          latestDate: firstLead.latestDate,
+          coverStyle: firstLead.coverStyle,
+          coverPalette: firstLead.coverPalette,
+          items: const [],
+          relativePath: meta?.displayPath ?? targetParentKey,
+          hasPhotos: members.any((m) => m.hasPhotos),
+          hasVideos: members.any((m) => m.hasVideos || m.isVideoAlbum),
+          isVideoAlbum: members.every((m) => m.isVideoAlbum),
+          isPinned: members.any((m) => m.isPinned),
+          coverAsset: useGroupLock
+              ? (lockedAsset ?? lockedItem?.assetEntity)
+              : firstLead.coverAsset,
+          photoCoverAsset: firstLead.photoCoverAsset,
+          videoCoverAsset: firstLead.videoCoverAsset,
+          cachedCoverPath: useGroupLock
+              ? groupLockedState.overridePath
+              : (firstLead.coverOverridePath ?? firstLead.cachedCoverPath),
+          coverOverridePath: useGroupLock
+              ? groupLockedState.overridePath
+              : firstLead.coverOverridePath,
+          customCoverAssetId: useGroupLock ? groupLockedState.coverId : null,
+          customCover: useGroupLock ? lockedItem : null,
+          isCustomCoverLocked: useGroupLock,
+          groupedAlbums: members,
+          hasLoadedAllItems: true,
+        ),
+      );
+    }
+    return groupedResult;
   }
 
   /// The windowed, cached device-wide stream used by Explore.
@@ -614,7 +1135,14 @@ class GalleryController extends ChangeNotifier {
       for (final album in _visibleAlbumProjection(_albums)) {
         for (final item in album.items) {
           if (item.isHidden || byId.containsKey(item.id)) continue;
-          final normalized = item.copyWith(sourceAlbumId: album.id);
+          final customTitle = _customMediaTitles[item.id];
+          final effectiveTitle = (customTitle != null && customTitle.isNotEmpty)
+              ? customTitle
+              : null;
+          final normalized = item.copyWith(
+            sourceAlbumId: album.id,
+            title: effectiveTitle,
+          );
           byId[item.id] = normalized;
           records.add({
             'id': item.id,
@@ -624,11 +1152,12 @@ class GalleryController extends ChangeNotifier {
           processed++;
           if (processed % 500 == 0) {
             await Future<void>.delayed(Duration.zero);
+            if (_isDisposed || generation != _exploreGeneration) return;
           }
         }
       }
       final sortedIds = await compute(_sortExploreRecordIds, records);
-      if (generation != _exploreGeneration) return;
+      if (_isDisposed || generation != _exploreGeneration) return;
       final sorted = <MediaItem>[];
       for (final id in sortedIds) {
         final item = byId[id];
@@ -688,6 +1217,7 @@ class GalleryController extends ChangeNotifier {
         return;
       }
 
+      _ensureMediaChangeObserver();
       await _fetchAlbumsInternal();
       // Request notification access once after the first media load so the
       // Android 13+ prompt is runtime-driven without delaying the first frame.
@@ -705,6 +1235,7 @@ class GalleryController extends ChangeNotifier {
   /// permissions, and album decoding remain deferred until after the first
   /// frame so the root theme is correct before any UI is painted.
   Future<void> prepareBeforeFirstFrame() async {
+    unawaited(DeviceThumbnailCache.warmDiskBridge());
     await _loadPersistedState();
   }
 
@@ -730,6 +1261,7 @@ class GalleryController extends ChangeNotifier {
         return;
       }
 
+      _ensureMediaChangeObserver();
       await _fetchAlbumsInternal();
     } catch (e) {
       _loadStatus = MediaLoadStatus.error;
@@ -749,10 +1281,10 @@ class GalleryController extends ChangeNotifier {
     final pathsById = <String, String?>{};
     for (final album in fetchedAlbums) {
       final cached = _albums.where((item) => item.id == album.id).firstOrNull;
-      final savedCoverId =
-          _preferences?.getString('cover.${album.id}') ??
-          cached?.customCoverAssetId;
-      final hasCustomCover = savedCoverId != null && savedCoverId.isNotEmpty;
+      final lockState = _readLockedCoverForId(album.id, fallback: cached);
+      final savedCoverId = lockState.coverId;
+      final isLocked = lockState.isLocked;
+      final overridePath = lockState.overridePath;
       final path = await _albumPath(album);
       pathsById[album.id] = path;
       final hidden =
@@ -760,23 +1292,72 @@ class GalleryController extends ChangeNotifier {
           (path != null && _hiddenAlbumPaths.contains(path));
       final excluded =
           _excludedAlbumIds.contains(album.id) ||
-          (path != null &&
-              (_excludedAlbumPaths.contains(path) ||
-                  _excludedDirectoryPaths.contains(path)));
+          (path != null && _isPathExcluded(path));
+      final customTitle = _customAlbumTitles[album.id];
+      _recordAlbumAliases(album.id, [
+        album.title,
+        customTitle,
+        path,
+        album.relativePath,
+        cached?.title,
+      ], persist: false);
+      final preserveItems =
+          cached != null &&
+          cached.items.isNotEmpty &&
+          cached.displayItemCount == album.displayItemCount;
+      final savedCover = isLocked && savedCoverId != null
+          ? (cached?.customCover ??
+                _lockedCoverItems[savedCoverId] ??
+                cached?.items.where((m) => m.id == savedCoverId).firstOrNull)
+          : null;
+      final resolvedLockedAsset = isLocked
+          ? (savedCover?.assetEntity ??
+                (savedCoverId != null
+                    ? _lockedCoverAssets[savedCoverId]
+                    : null) ??
+                (cached?.isCustomCoverLocked == true
+                    ? cached?.coverAsset
+                    : null))
+          : null;
+      final baseItems = preserveItems ? cached.items : album.items;
+      final effectiveItems = _customMediaTitles.isEmpty
+          ? (preserveItems ? cached.items : null)
+          : baseItems.map((item) {
+              final overrideTitle = _customMediaTitles[item.id];
+              if (overrideTitle == null ||
+                  overrideTitle.isEmpty ||
+                  overrideTitle == item.title) {
+                return item;
+              }
+              return item.copyWith(title: overrideTitle);
+            }).toList();
       syncedAlbums.add(
         album.copyWith(
+          title: (customTitle != null && customTitle.isNotEmpty)
+              ? customTitle
+              : null,
+          items: effectiveItems,
+          hasLoadedAllItems: preserveItems ? cached.hasLoadedAllItems : null,
+          nextPageToLoad: preserveItems ? cached.nextPageToLoad : null,
           isHidden: hidden,
           isExcluded: excluded,
           isPinned: pinnedIds.contains(album.id),
-          coverAsset: hasCustomCover ? cached?.coverAsset : null,
-          clearCoverAsset: hasCustomCover && cached?.coverAsset == null,
-          customCover: hasCustomCover ? cached?.customCover : null,
-          clearCustomCover: hasCustomCover && cached?.customCover == null,
-          cachedCoverPath: cached?.cachedCoverPath,
-          customCoverAssetId: savedCoverId,
+          isCustomCoverLocked: isLocked,
+          coverAsset: isLocked ? resolvedLockedAsset : null,
+          clearCoverAsset: isLocked && resolvedLockedAsset == null,
+          customCover: isLocked ? savedCover : null,
+          clearCustomCover: isLocked && savedCover == null,
+          relativePath: album.relativePath ?? cached?.relativePath,
+          coverOverridePath: isLocked ? overridePath : null,
+          cachedCoverPath: isLocked
+              ? (overridePath ?? cached?.cachedCoverPath)
+              : cached?.cachedCoverPath,
+          customCoverAssetId: isLocked ? savedCoverId : null,
         ),
       );
     }
+    _mergeUserCreatedFolders(syncedAlbums, pinnedIds);
+    _persistTitleAliases();
     final nextAlbums = _applyPersistedAlbumOrder(syncedAlbums, pathsById);
     final albumMetadataChanged = _albumMetadataChanged(
       previousAlbums,
@@ -795,6 +1376,9 @@ class GalleryController extends ChangeNotifier {
       _albumFilter = AlbumFilter.all;
     }
     if (albumMetadataChanged) notifyListeners();
+    if (fetchedAlbums.isNotEmpty && _permissions.hasMediaAccess) {
+      unawaited(_hydrateAndVerifyLockedCovers());
+    }
     Future.microtask(_loadAllAlbumsInBackground);
   }
 
@@ -806,8 +1390,12 @@ class GalleryController extends ChangeNotifier {
       if (before.id != after.id ||
           before.title != after.title ||
           before.displayItemCount != after.displayItemCount ||
+          before.photoCount != after.photoCount ||
+          before.videoCount != after.videoCount ||
           before.sizeBytesMb != after.sizeBytesMb ||
           before.customCoverAssetId != after.customCoverAssetId ||
+          before.coverOverridePath != after.coverOverridePath ||
+          before.isCustomCoverLocked != after.isCustomCoverLocked ||
           before.cachedCoverPath != after.cachedCoverPath) {
         return true;
       }
@@ -866,6 +1454,12 @@ class GalleryController extends ChangeNotifier {
     await _preferences?.setStringList('albums.customOrderPaths', paths);
   }
 
+  String? _focusedAlbumId;
+
+  void setFocusedAlbum(String? albumId) {
+    _focusedAlbumId = albumId;
+  }
+
   Future<void> _loadAllAlbumsInBackground() async {
     if (_isBackgroundLoadingAlbums) return;
     _isBackgroundLoadingAlbums = true;
@@ -877,6 +1471,9 @@ class GalleryController extends ChangeNotifier {
           .map((a) => a.id)
           .toList();
       for (final id in albumIds) {
+        while (_focusedAlbumId != null) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
         await ensureAlbumItemsLoaded(id, loadAllPages: true);
       }
       ensureExploreIndex(force: true);
@@ -888,12 +1485,21 @@ class GalleryController extends ChangeNotifier {
   /// Verifies cached media/storage permission state right before destructive
   /// actions without triggering duplicate OS popups when already granted.
   Future<bool> verifyStoragePermissionForAction() async {
-    if (_permissions.hasMediaAccess || _permissions.fullStorageAccess) {
+    if (_permissions.hasMediaAccess ||
+        _permissions.fullStorageAccess ||
+        _permissions.manageMediaGranted) {
+      return true;
+    }
+    if (await _mediaService.canManageMedia()) {
+      _permissions = _permissions.copyWith(manageMediaGranted: true);
+      notifyListeners();
       return true;
     }
     final refreshed = await _mediaService.checkCachedPermissions();
     _permissions = refreshed;
-    if (refreshed.hasMediaAccess || refreshed.fullStorageAccess) {
+    if (refreshed.hasMediaAccess ||
+        refreshed.fullStorageAccess ||
+        refreshed.manageMediaGranted) {
       notifyListeners();
       return true;
     }
@@ -917,6 +1523,13 @@ class GalleryController extends ChangeNotifier {
     _permissions = _permissions.copyWith(notificationsGranted: granted);
     notifyListeners();
     return granted;
+  }
+
+  Future<void> openManageMediaSettings() async {
+    await _mediaService.requestManageMediaPermission();
+    final snapshot = await _mediaService.checkCachedPermissions();
+    _permissions = snapshot;
+    notifyListeners();
   }
 
   Future<void> openAllFilesAccessSettings() async {
@@ -951,7 +1564,24 @@ class GalleryController extends ChangeNotifier {
       final created = await _fontChannel.invokeMethod<bool>('createFolder', {
         'name': normalized,
       });
-      if (created == true) await loadDeviceMedia();
+      if (created == true) {
+        final folderAlbum = AlbumItem(
+          id: 'folder:$normalized',
+          title: normalized,
+          displayItemCount: 0,
+          displaySize: '0 MB',
+          sizeBytesMb: 0,
+          dateRange: '',
+          latestDate: 'Just created',
+          coverStyle: _albums.length % 11,
+          coverPalette: const [Color(0xFF4C8DFF), Color(0xFF1E1E28)],
+          items: const [],
+          hasPhotos: true,
+          hasVideos: false,
+          hasLoadedAllItems: true,
+        );
+        _registerUserCreatedFolder(folderAlbum);
+      }
       return created == true;
     } on PlatformException {
       return false;
@@ -969,7 +1599,7 @@ class GalleryController extends ChangeNotifier {
 
     if (album.isGroup) return;
     if (album.pathEntity == null || album.hasLoadedAllItems) return;
-    if (!loadMore && !loadAllPages && album.items.isNotEmpty) return;
+
     if (_loadingAlbumIds.contains(albumId)) return;
 
     _loadingAlbumIds.add(albumId);
@@ -982,11 +1612,14 @@ class GalleryController extends ChangeNotifier {
         final current = _albums[latestIdx];
         if (current.hasLoadedAllItems || current.pathEntity == null) break;
 
+        if (current.items.isNotEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
         final page = current.nextPageToLoad;
         final fetched = await _mediaService.fetchAlbumMedia(
           current,
           page: page,
-          pageSize: page == 0 ? 60 : 80,
+          pageSize: loadAllPages && page == 0 ? current.displayItemCount : 60,
         );
 
         final refreshedIdx = _albums.indexWhere((a) => a.id == albumId);
@@ -1004,30 +1637,56 @@ class GalleryController extends ChangeNotifier {
         final hiddenIds =
             _preferences?.getStringList('hidden.media.$albumId')?.toSet() ??
             const <String>{};
-        final withHiddenState = fetched
-            .map(
-              (item) => hiddenIds.contains(item.id)
-                  ? item.copyWith(isHidden: true)
-                  : item,
-            )
-            .toList();
+        final withHiddenState = uniqueNew.map((item) {
+          var updated = item;
+          final customTitle = _customMediaTitles[item.id];
+          if (customTitle != null &&
+              customTitle.isNotEmpty &&
+              customTitle != updated.title) {
+            _recordMediaAliases(item.id, [
+              updated.title,
+              customTitle,
+            ], persist: false);
+            updated = updated.copyWith(title: customTitle);
+          }
+          if (hiddenIds.contains(updated.id)) {
+            updated = updated.copyWith(isHidden: true);
+          }
+          return updated;
+        }).toList();
         final merged = page == 0 && latest.items.isEmpty
             ? withHiddenState
             : [...latest.items, ...withHiddenState];
         final isDone =
-            fetched.isEmpty || merged.length >= latest.displayItemCount;
-        final savedCoverId =
-            _preferences?.getString('cover.$albumId') ??
-            latest.customCoverAssetId;
+            fetched.isEmpty ||
+            (page > 0 && uniqueNew.isEmpty) ||
+            merged.length >= latest.displayItemCount;
+        final lockState = _readLockedCoverForId(albumId, fallback: latest);
+        final savedCoverId = lockState.coverId;
         final savedCover = savedCoverId == null
             ? null
-            : merged.where((item) => item.id == savedCoverId).firstOrNull;
+            : (latest.customCover ??
+                  _lockedCoverItems[savedCoverId] ??
+                  merged.where((item) => item.id == savedCoverId).firstOrNull);
+        final resolvedAsset = lockState.isLocked
+            ? (savedCover?.assetEntity ??
+                  (savedCoverId != null
+                      ? _lockedCoverAssets[savedCoverId]
+                      : null) ??
+                  latest.coverAsset)
+            : latest.coverAsset;
 
         _albums[refreshedIdx] = latest.copyWith(
           items: merged,
+          isCustomCoverLocked: lockState.isLocked,
           customCover: savedCover ?? latest.customCover,
-          coverAsset: savedCover?.assetEntity ?? latest.coverAsset,
-          customCoverAssetId: savedCoverId,
+          coverAsset: resolvedAsset,
+          coverOverridePath: lockState.isLocked
+              ? lockState.overridePath
+              : latest.coverOverridePath,
+          customCoverAssetId: lockState.isLocked
+              ? savedCoverId
+              : latest.customCoverAssetId,
           nextPageToLoad: page + 1,
           hasLoadedAllItems: isDone,
         );
@@ -1036,12 +1695,17 @@ class GalleryController extends ChangeNotifier {
           ensureExploreIndex(force: true);
         }
 
-        if (isDone || !loadAllPages) break;
+        if (isDone) break;
+        if (!loadAllPages) {
+          break;
+        }
         await Future<void>.delayed(Duration.zero);
       }
     } finally {
       _loadingAlbumIds.remove(albumId);
-      notifyListeners();
+      if (_focusedAlbumId == albumId) {
+        notifyListeners();
+      }
     }
   }
 
@@ -1052,16 +1716,32 @@ class GalleryController extends ChangeNotifier {
       case AlbumFilter.all:
         break;
       case AlbumFilter.photoAlbums:
-        list = list.where((a) => a.hasPhotos);
+        list = list
+            .where((a) => a.hasPhotos)
+            .map((a) => a.forFilter(AlbumFilter.photoAlbums));
         break;
       case AlbumFilter.videoAlbums:
-        list = list.where((a) => a.isVideoAlbum);
+        list = list
+            .where((a) => a.hasVideos || a.isVideoAlbum)
+            .map((a) => a.forFilter(AlbumFilter.videoAlbums));
         break;
     }
 
     if (_searchQuery.trim().isNotEmpty) {
-      final q = _searchQuery.trim().toLowerCase();
-      list = list.where((a) => a.title.toLowerCase().contains(q));
+      list = list.where(
+        (a) => SolariumSearchMatcher.matches(_searchQuery, [
+          a.title,
+          ...albumSearchAliasesFor(a.id),
+          a.relativePath,
+          if (a.isGroup) ...[
+            for (final child in a.groupedAlbums) ...[
+              child.title,
+              ...albumSearchAliasesFor(child.id),
+              child.relativePath,
+            ],
+          ],
+        ]),
+      );
     }
 
     final result = list.toList();
@@ -1092,25 +1772,198 @@ class GalleryController extends ChangeNotifier {
     return result;
   }
 
-  UniversalSearchResults performUniversalSearch() {
-    final q = _searchQuery.trim().toLowerCase();
+  List<String> albumSearchAliasesFor(String albumId) {
+    final aliases = _albumTitleAliases[albumId];
+    if (aliases == null || aliases.isEmpty) return const <String>[];
+    return List<String>.unmodifiable(aliases);
+  }
+
+  String? customMediaTitleFor(String mediaId) => _customMediaTitles[mediaId];
+
+  List<String> mediaSearchAliasesFor(String mediaId) {
+    final aliases = _mediaTitleAliases[mediaId];
+    if (aliases == null || aliases.isEmpty) return const <String>[];
+    return List<String>.unmodifiable(aliases);
+  }
+
+  bool _recordAlbumAliases(
+    String albumId,
+    Iterable<String?> candidates, {
+    bool persist = true,
+  }) {
+    if (albumId.isEmpty) return false;
+    var changed = false;
+    final set = _albumTitleAliases.putIfAbsent(albumId, () => <String>{});
+    for (final raw in candidates) {
+      final trimmed = raw?.trim();
+      if (trimmed == null || trimmed.isEmpty) continue;
+      if (set.add(trimmed)) changed = true;
+    }
+    if (changed && persist) _persistTitleAliases();
+    return changed;
+  }
+
+  bool _recordMediaAliases(
+    String mediaId,
+    Iterable<String?> candidates, {
+    bool persist = true,
+  }) {
+    if (mediaId.isEmpty) return false;
+    var changed = false;
+    final set = _mediaTitleAliases.putIfAbsent(mediaId, () => <String>{});
+    for (final raw in candidates) {
+      final trimmed = raw?.trim();
+      if (trimmed == null || trimmed.isEmpty) continue;
+      if (set.add(trimmed)) changed = true;
+      final base = stripFilenameExtension(trimmed).trim();
+      if (base.isNotEmpty && set.add(base)) changed = true;
+    }
+    if (changed && persist) _persistTitleAliases();
+    return changed;
+  }
+
+  void _persistTitleAliases() {
+    final prefs = _preferences;
+    if (prefs == null) return;
+    if (_albumTitleAliases.isNotEmpty) {
+      unawaited(
+        prefs.setString(
+          'albums.titleAliases',
+          jsonEncode({
+            for (final entry in _albumTitleAliases.entries)
+              entry.key: entry.value.toList(growable: false),
+          }),
+        ),
+      );
+    }
+    if (_mediaTitleAliases.isNotEmpty) {
+      unawaited(
+        prefs.setString(
+          'media.titleAliases',
+          jsonEncode({
+            for (final entry in _mediaTitleAliases.entries)
+              entry.key: entry.value.toList(growable: false),
+          }),
+        ),
+      );
+    }
+  }
+
+  List<({AlbumItem album, List<String> contextTitles})>
+  _collectSearchableAlbums(
+    Iterable<AlbumItem> source, [
+    List<String> parentTitles = const <String>[],
+  ]) {
+    final result = <({AlbumItem album, List<String> contextTitles})>[];
+    for (final album in source) {
+      final selfTitles = <String>[
+        ...parentTitles,
+        album.title,
+        ...albumSearchAliasesFor(album.id),
+        if (album.relativePath != null) album.relativePath!,
+      ];
+      if (album.isGroup) {
+        result.addAll(
+          _collectSearchableAlbums(album.groupedAlbums, selfTitles),
+        );
+      } else {
+        result.add((album: album, contextTitles: selfTitles));
+      }
+    }
+    return result;
+  }
+
+  UniversalSearchResults? _searchCache;
+
+  bool _forceNotify = false;
+  Timer? _preloadNotifyTimer;
+
+  void _notifyImmediately() {
+    _forceNotify = true;
+    try {
+      notifyListeners();
+    } finally {
+      _forceNotify = false;
+    }
+  }
+
+  // Background search preloading fires many notifications; coalesce them so
+  // typing and keyboard animation aren't interrupted by full-screen rebuilds.
+  @override
+  void notifyListeners() {
+    if (_isPreloadingSearch && !_forceNotify) {
+      _preloadNotifyTimer ??= Timer(const Duration(milliseconds: 700), () {
+        _preloadNotifyTimer = null;
+        _searchCache = null;
+        super.notifyListeners();
+      });
+      return;
+    }
+    _searchCache = null;
+    super.notifyListeners();
+  }
+
+  // Cached between notifications so keyboard/inset rebuilds don't re-scan the library.
+  UniversalSearchResults performUniversalSearch() =>
+      _searchCache ??= _computeUniversalSearch();
+
+  UniversalSearchResults _computeUniversalSearch() {
+    final q = _searchQuery.trim();
     final matchedAlbums = <AlbumItem>[];
     final matchedMedia = <MediaItem>[];
+    final hasQuery = q.isNotEmpty;
+    const mediaLimit = 96;
+    var truncated = false;
 
     if (_searchType == UniversalSearchType.all ||
         _searchType == UniversalSearchType.folders) {
-      for (final album in visibleAlbums) {
-        if (q.isEmpty || album.title.toLowerCase().contains(q)) {
-          matchedAlbums.add(album);
+      final seenAlbumIds = <String>{};
+      void collectMatchingFolders(
+        Iterable<AlbumItem> source,
+        List<String> ancestorNames,
+      ) {
+        for (final album in source) {
+          final candidates = <String?>[
+            album.title,
+            ...albumSearchAliasesFor(album.id),
+            album.relativePath,
+            ...ancestorNames,
+            if (album.isGroup)
+              for (final child in album.groupedAlbums) ...[
+                child.title,
+                ...albumSearchAliasesFor(child.id),
+                child.relativePath,
+              ],
+          ];
+          if ((!hasQuery || SolariumSearchMatcher.matches(q, candidates)) &&
+              seenAlbumIds.add(album.id)) {
+            matchedAlbums.add(album);
+          }
+          if (album.isGroup) {
+            collectMatchingFolders(album.groupedAlbums, [
+              ...ancestorNames,
+              album.title,
+              ...albumSearchAliasesFor(album.id),
+            ]);
+          }
         }
       }
+
+      collectMatchingFolders(visibleAlbums, const <String>[]);
     }
 
-    if (_searchType != UniversalSearchType.folders) {
+    if (_searchType != UniversalSearchType.folders &&
+        (hasQuery || _searchType != UniversalSearchType.all)) {
       final seenIds = <String>{};
-      for (final album in visibleAlbums) {
-        if (album.isGroup) continue;
+      final leafAlbums = _collectSearchableAlbums(visibleAlbums);
+      outer:
+      for (final entry in leafAlbums) {
+        final album = entry.album;
         for (final item in album.items) {
+          if (matchedMedia.length >= mediaLimit) {
+            truncated = true;
+            break outer;
+          }
           if (!seenIds.add(item.id)) continue;
           final matchesType = switch (_searchType) {
             UniversalSearchType.all => true,
@@ -1120,11 +1973,26 @@ class GalleryController extends ChangeNotifier {
             UniversalSearchType.videos => item.isVideo,
           };
           if (!matchesType) continue;
-          if (q.isEmpty ||
-              item.title.toLowerCase().contains(q) ||
-              item.dateLabel.toLowerCase().contains(q) ||
-              album.title.toLowerCase().contains(q)) {
-            matchedMedia.add(item.copyWith(sourceAlbumId: album.id));
+          if (!hasQuery ||
+              SolariumSearchMatcher.matches(q, [
+                _customMediaTitles[item.id],
+                item.title,
+                extractMediaBaseTitle(item),
+                ...mediaSearchAliasesFor(item.id),
+                item.assetEntity?.title,
+                item.dateLabel,
+                item.monthYear,
+                ...entry.contextTitles,
+              ])) {
+            final overrideTitle = _customMediaTitles[item.id];
+            matchedMedia.add(
+              item.copyWith(
+                title: (overrideTitle != null && overrideTitle.isNotEmpty)
+                    ? overrideTitle
+                    : item.title,
+                sourceAlbumId: album.id,
+              ),
+            );
           }
         }
       }
@@ -1133,6 +2001,7 @@ class GalleryController extends ChangeNotifier {
     return UniversalSearchResults(
       albums: matchedAlbums,
       mediaItems: matchedMedia,
+      mediaTruncated: truncated,
     );
   }
 
@@ -1140,10 +2009,14 @@ class GalleryController extends ChangeNotifier {
     if (_isPreloadingSearch) return;
     _isPreloadingSearch = true;
     try {
-      final toLoad = visibleAlbums
-          .where((a) => !a.isGroup && a.items.isEmpty && a.pathEntity != null)
-          .take(16)
-          .toList();
+      final seen = <String>{};
+      final toLoad = [
+        for (final entry in _collectSearchableAlbums(visibleAlbums))
+          if (entry.album.items.isEmpty &&
+              entry.album.pathEntity != null &&
+              seen.add(entry.album.id))
+            entry.album,
+      ];
       for (final album in toLoad) {
         await ensureAlbumItemsLoaded(album.id);
       }
@@ -1212,7 +2085,20 @@ class GalleryController extends ChangeNotifier {
       hasVideos: members.any((m) => m.hasVideos || m.isVideoAlbum),
       isVideoAlbum: members.every((m) => m.isVideoAlbum),
       isPinned: target.isPinned || dragged.isPinned,
-      coverAsset: target.coverAsset ?? dragged.coverAsset,
+      coverAsset: target.isCustomCoverLocked
+          ? target.coverAsset
+          : (target.coverAsset ?? dragged.coverAsset),
+      cachedCoverPath: target.isCustomCoverLocked
+          ? (target.coverOverridePath ?? target.cachedCoverPath)
+          : target.cachedCoverPath,
+      coverOverridePath: target.isCustomCoverLocked
+          ? target.coverOverridePath
+          : null,
+      customCoverAssetId: target.isCustomCoverLocked
+          ? target.customCoverAssetId
+          : null,
+      customCover: target.isCustomCoverLocked ? target.customCover : null,
+      isCustomCoverLocked: target.isCustomCoverLocked,
       groupedAlbums: members,
       hasLoadedAllItems: true,
     );
@@ -1387,49 +2273,49 @@ class GalleryController extends ChangeNotifier {
       _searchQuery = '';
       _searchType = UniversalSearchType.all;
     } else {
-      preloadSearchableAlbums();
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        if (_isSearching) preloadSearchableAlbums();
+      });
     }
-    notifyListeners();
+    _notifyImmediately();
   }
 
   void updateSearchQuery(String query) {
+    if (_searchQuery == query) return;
     _searchQuery = query;
-    notifyListeners();
+    _notifyImmediately();
   }
 
   void setSearchType(UniversalSearchType type) {
     _searchType = type;
-    notifyListeners();
+    _notifyImmediately();
   }
 
   void createAlbum(String name, {bool isVideo = false}) {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return;
     final id = 'custom_${DateTime.now().millisecondsSinceEpoch}';
-    _albums.insert(
-      0,
-      AlbumItem(
-        id: id,
-        title: trimmed,
-        displayItemCount: 0,
-        displaySize: '',
-        sizeBytesMb: 0,
-        dateRange: 'Dec 2026',
-        latestDate: 'Dec 2026',
-        coverStyle: _albums.length % 11,
-        coverPalette: const [
-          Color(0xFF6E56CF),
-          Color(0xFF1A1030),
-          Color(0xFFD6C8FF),
-        ],
-        items: const [],
-        hasPhotos: !isVideo,
-        hasVideos: isVideo,
-        isVideoAlbum: isVideo,
-        hasLoadedAllItems: true,
-      ),
+    final album = AlbumItem(
+      id: id,
+      title: trimmed,
+      displayItemCount: 0,
+      displaySize: '',
+      sizeBytesMb: 0,
+      dateRange: 'Dec 2026',
+      latestDate: 'Dec 2026',
+      coverStyle: _albums.length % 11,
+      coverPalette: const [
+        Color(0xFF6E56CF),
+        Color(0xFF1A1030),
+        Color(0xFFD6C8FF),
+      ],
+      items: const [],
+      hasPhotos: !isVideo,
+      hasVideos: isVideo,
+      isVideoAlbum: isVideo,
+      hasLoadedAllItems: true,
     );
-    notifyListeners();
+    _registerUserCreatedFolder(album);
   }
 
   void createAlbumGroup(String name, List<String> albumIds) {
@@ -1447,33 +2333,147 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
+  bool _updateAlbumTitleInList(
+    List<AlbumItem> list,
+    String albumId,
+    String newTitle,
+  ) {
+    var updated = false;
+    for (var i = 0; i < list.length; i++) {
+      final album = list[i];
+      if (album.id == albumId) {
+        list[i] = album.copyWith(title: newTitle);
+        updated = true;
+      } else if (album.isGroup) {
+        final members = List<AlbumItem>.from(album.groupedAlbums);
+        if (_updateAlbumTitleInList(members, albumId, newTitle)) {
+          list[i] = album.copyWith(groupedAlbums: members);
+          updated = true;
+        }
+      }
+    }
+    return updated;
+  }
+
   void renameAlbum(String albumId, String newTitle) {
     final trimmed = newTitle.trim();
     if (trimmed.isEmpty) return;
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    _albums[idx] = _albums[idx].copyWith(title: trimmed);
+    final existing = findAlbumById(albumId);
+    if (_albums.indexWhere((a) => a.id == albumId) == -1 && existing == null) {
+      return;
+    }
+    _recordAlbumAliases(albumId, [
+      existing?.title,
+      existing?.relativePath,
+      _customAlbumTitles[albumId],
+      trimmed,
+    ]);
+    _updateAlbumTitleInList(_albums, albumId, trimmed);
+    _customAlbumTitles[albumId] = trimmed;
+    _preferences?.setString(
+      'albums.customTitles',
+      jsonEncode(_customAlbumTitles),
+    );
+    final folderIdx = _userCreatedFolders.indexWhere((f) => f.id == albumId);
+    if (folderIdx != -1) {
+      _userCreatedFolders[folderIdx] = _userCreatedFolders[folderIdx].copyWith(
+        title: trimmed,
+      );
+      _persistUserCreatedFolders();
+    }
+    _persistAlbumSnapshot();
     notifyListeners();
   }
 
-  Future<bool> deleteAlbum(String albumId) async {
-    final allowed = await verifyStoragePermissionForAction();
-    if (!allowed) return false;
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return false;
-    final album = _albums[idx];
-    if (album.items.isNotEmpty) {
-      await _mediaService.deleteAssetsPermanently(album.items);
+  bool _removeAlbumFromList(List<AlbumItem> list, String albumId) {
+    final before = list.length;
+    list.removeWhere((a) => a.id == albumId);
+    if (list.length != before) return true;
+    for (var i = 0; i < list.length; i++) {
+      final album = list[i];
+      if (album.isGroup && album.groupedAlbums.isNotEmpty) {
+        final members = List<AlbumItem>.from(album.groupedAlbums);
+        if (_removeAlbumFromList(members, albumId)) {
+          list[i] = album.copyWith(
+            groupedAlbums: members,
+            displayItemCount: members.fold<int>(
+              0,
+              (sum, c) => sum + c.displayItemCount,
+            ),
+          );
+          return true;
+        }
+      }
     }
+    return false;
+  }
+
+  Future<bool> deleteAlbum(String albumId) async {
+    final initial = findAlbumById(albumId);
+    if (initial == null) return false;
+    if (initial.isGroup) {
+      var deletedAny = false;
+      for (final child in List<AlbumItem>.from(initial.groupedAlbums)) {
+        if (await deleteAlbum(child.id)) deletedAny = true;
+      }
+      _albums.removeWhere((a) => a.id == albumId);
+      _persistAlbumSnapshot();
+      notifyListeners();
+      return deletedAny;
+    }
+
+    if (!initial.hasLoadedAllItems && initial.pathEntity != null) {
+      await ensureAlbumItemsLoaded(albumId, loadAllPages: true);
+    }
+    final album = findAlbumById(albumId) ?? initial;
+    final isLocalOnly =
+        albumId.startsWith('folder:') || albumId.startsWith('custom_');
+    if (!isLocalOnly) {
+      await verifyStoragePermissionForAction();
+    }
+    if (album.items.isNotEmpty) {
+      try {
+        await _mediaService.moveAssetsToTrash(album.items);
+      } catch (_) {
+        return false;
+      }
+      final existingTrashIds = _trashItems.map((m) => m.id).toSet();
+      final added = album.items
+          .where((m) => !existingTrashIds.contains(m.id))
+          .map((m) => m.copyWith(sourceAlbumId: albumId))
+          .toList();
+      _trashItems.insertAll(0, added);
+    }
+    String? dirToDelete;
     if (album.pathEntity != null) {
       try {
         final rel = await album.pathEntity!.relativePathAsync;
-        if (rel != null && rel.isNotEmpty && rel.startsWith('/')) {
-          await _mediaService.deleteDirectory(rel);
+        if (rel != null && rel.trim().isNotEmpty) {
+          dirToDelete = rel.trim();
         }
       } catch (_) {}
     }
-    _albums.removeAt(idx);
+    dirToDelete ??=
+        (album.relativePath != null && album.relativePath!.trim().isNotEmpty)
+        ? album.relativePath!.trim()
+        : (albumId.startsWith('folder:')
+              ? '/storage/emulated/0/Pictures/${album.title}'
+              : null);
+    if (album.items.isEmpty && dirToDelete != null) {
+      await _mediaService.deleteDirectory(dirToDelete);
+    }
+    final itemIds = album.items.map((m) => m.id).toSet();
+    if (itemIds.isNotEmpty) {
+      _exploreMediaItems.removeWhere((m) => itemIds.contains(m.id));
+    }
+    _removeAlbumFromList(_albums, albumId);
+    final removedFolder = _userCreatedFolders.any((f) => f.id == albumId);
+    if (removedFolder) {
+      _userCreatedFolders.removeWhere((f) => f.id == albumId);
+      _persistUserCreatedFolders();
+    }
+    _pruneEmptyContainers();
+    _persistAlbumSnapshot();
     notifyListeners();
     return true;
   }
@@ -1494,8 +2494,21 @@ class GalleryController extends ChangeNotifier {
 
   void togglePinAlbum(String albumId) {
     final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    _albums[idx] = _albums[idx].copyWith(isPinned: !_albums[idx].isPinned);
+    if (idx != -1) {
+      _albums[idx] = _albums[idx].copyWith(isPinned: !_albums[idx].isPinned);
+      _persistPinnedAlbums();
+      notifyListeners();
+      return;
+    }
+    final group = findAlbumById(albumId);
+    if (group == null || !group.isGroup) return;
+    final targetPinned = !group.isPinned;
+    for (final child in group.groupedAlbums) {
+      final ci = _albums.indexWhere((a) => a.id == child.id);
+      if (ci != -1) {
+        _albums[ci] = _albums[ci].copyWith(isPinned: targetPinned);
+      }
+    }
     _persistPinnedAlbums();
     notifyListeners();
   }
@@ -1511,13 +2524,24 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> hideAlbum(String albumId) async {
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    final album = _albums[idx];
-    _hiddenAlbumIds.add(album.id);
-    final path = await _albumPath(album);
-    if (path != null) _hiddenAlbumPaths.add(path);
-    _albums[idx] = album.copyWith(isHidden: true);
+    final target = findAlbumById(albumId);
+    if (target == null) return;
+    Future<void> markHidden(AlbumItem album) async {
+      _hiddenAlbumIds.add(album.id);
+      final path = await _albumPath(album);
+      if (path != null) _hiddenAlbumPaths.add(path);
+      final idx = _albums.indexWhere((a) => a.id == album.id);
+      if (idx != -1) {
+        _albums[idx] = _albums[idx].copyWith(isHidden: true);
+      }
+    }
+
+    await markHidden(target);
+    if (target.isGroup) {
+      for (final child in target.groupedAlbums) {
+        await markHidden(child);
+      }
+    }
     _persistVisibilitySets();
     notifyListeners();
   }
@@ -1537,30 +2561,85 @@ class GalleryController extends ChangeNotifier {
 
   Future<void> restoreExcludedDirectory(String path) async {
     final normalized = _normalizeAlbumPath(path);
-    _excludedDirectoryPaths.remove(normalized);
-    _excludedAlbumPaths.remove(normalized);
-    for (final album in _albums) {
+    _excludedDirectoryPaths.removeWhere(
+      (p) => p == normalized || p.startsWith('$normalized/'),
+    );
+    _excludedAlbumPaths.removeWhere(
+      (p) => p == normalized || p.startsWith('$normalized/'),
+    );
+    _excludedFolderMeta.removeWhere(
+      (p, _) => p == normalized || p.startsWith('$normalized/'),
+    );
+    _excludedAlbumIds.remove('dirgroup:$normalized');
+    for (var i = 0; i < _albums.length; i++) {
+      final album = _albums[i];
       final albumPath = await _albumPath(album);
-      if (albumPath == normalized) {
+      if (albumPath != null &&
+          (albumPath == normalized || albumPath.startsWith('$normalized/'))) {
         _excludedAlbumIds.remove(album.id);
+        _albums[i] = album.copyWith(isExcluded: false);
+      } else if (_normalizeAlbumPath(album.title) == normalized &&
+          _excludedAlbumIds.contains(album.id)) {
+        _excludedAlbumIds.remove(album.id);
+        _albums[i] = album.copyWith(isExcluded: false);
+      }
+    }
+    for (var i = 0; i < _discoveredDirectories.length; i++) {
+      final d = _discoveredDirectories[i];
+      final dn = _normalizeAlbumPath(d.path);
+      if (dn == normalized || dn.startsWith('$normalized/')) {
+        _discoveredDirectories[i] = d.copyWith(isExcluded: false);
       }
     }
     _persistVisibilitySets();
+    notifyListeners();
     await loadDeviceMedia();
-    await discoverDeviceDirectories();
+    if (_discoveredDirectories.isNotEmpty) {
+      await discoverDeviceDirectories();
+    }
   }
 
   Future<void> excludeAlbum(String albumId) async {
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    final album = _albums[idx];
-    _excludedAlbumIds.add(album.id);
-    final path = await _albumPath(album);
-    if (path != null) {
-      _excludedAlbumPaths.add(path);
-      _excludedDirectoryPaths.add(path);
+    final target = findAlbumById(albumId);
+    if (target == null) return;
+
+    Future<void> markExcluded(AlbumItem item) async {
+      _excludedAlbumIds.add(item.id);
+      final resolved = await _albumPath(item);
+      final fallbackRaw = (item.relativePath?.trim().isNotEmpty == true)
+          ? item.relativePath!.trim()
+          : item.title;
+      final norm = resolved ?? _normalizeAlbumPath(fallbackRaw);
+      if (norm.isNotEmpty) {
+        _excludedAlbumPaths.add(norm);
+        _excludedDirectoryPaths.add(norm);
+        _excludedFolderMeta[norm] = (
+          name: item.title,
+          path: item.relativePath?.trim().isNotEmpty == true
+              ? _cleanDisplayRelativePath(item.relativePath!)
+              : fallbackRaw,
+          mediaCount: item.displayItemCount,
+        );
+      }
+      final idx = _albums.indexWhere((a) => a.id == item.id);
+      if (idx != -1) {
+        _albums[idx] = _albums[idx].copyWith(isExcluded: true);
+      }
+      for (var i = 0; i < _discoveredDirectories.length; i++) {
+        final d = _discoveredDirectories[i];
+        final dn = _normalizeAlbumPath(d.path);
+        if (norm.isNotEmpty && (dn == norm || dn.startsWith('$norm/'))) {
+          _discoveredDirectories[i] = d.copyWith(isExcluded: true);
+        }
+      }
     }
-    _albums[idx] = album.copyWith(isExcluded: true);
+
+    await markExcluded(target);
+    if (target.isGroup) {
+      for (final child in target.groupedAlbums) {
+        await markExcluded(child);
+      }
+    }
     _persistVisibilitySets();
     notifyListeners();
   }
@@ -1576,6 +2655,17 @@ class GalleryController extends ChangeNotifier {
     _preferences?.setStringList(
       'directories.excluded',
       _excludedDirectoryPaths.toList(),
+    );
+    _preferences?.setString(
+      'excludedFolderMeta',
+      jsonEncode({
+        for (final entry in _excludedFolderMeta.entries)
+          entry.key: {
+            'name': entry.value.name,
+            'path': entry.value.path,
+            'mediaCount': entry.value.mediaCount,
+          },
+      }),
     );
   }
 
@@ -1606,7 +2696,8 @@ class GalleryController extends ChangeNotifier {
     final next = <AlbumItem>[];
     for (final album in _albums) {
       if (!album.isGroup) {
-        if (album.displayItemCount > 0 ||
+        if (album.id.startsWith('folder:') ||
+            album.displayItemCount > 0 ||
             album.items.any((item) => !item.isHidden)) {
           next.add(album);
         }
@@ -1615,6 +2706,7 @@ class GalleryController extends ChangeNotifier {
       final children = album.groupedAlbums
           .where(
             (child) =>
+                child.id.startsWith('folder:') ||
                 child.displayItemCount > 0 ||
                 child.items.any((item) => !item.isHidden),
           )
@@ -1641,34 +2733,429 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void changeAlbumCover(String albumId, MediaItem cover) {
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    _albums[idx] = _albums[idx].copyWith(
-      customCover: cover,
-      coverAsset: cover.assetEntity,
-      customCoverAssetId: cover.id,
-      clearCachedCoverPath: true,
+  void _evictCoverImageCache(String? coverPath) {
+    if (coverPath == null || coverPath.isEmpty) return;
+    final fileImage = FileImage(File(coverPath));
+    fileImage.evict();
+    PaintingBinding.instance.imageCache.evict(
+      ResizeImage(fileImage, width: 200),
     );
+    PaintingBinding.instance.imageCache.evict(
+      ResizeImage(fileImage, width: 360),
+    );
+    PaintingBinding.instance.imageCache.evict(
+      ResizeImage(fileImage, width: 500),
+    );
+  }
+
+  void _deleteCachedCoverFile(String albumId, String? cachedPath) {
+    _evictCoverImageCache(cachedPath);
+    if (cachedPath != null && cachedPath.isNotEmpty) {
+      try {
+        final f = File(cachedPath);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  int _snapshotWriteEpoch = 0;
+
+  String _safeCoverFileKey(String raw) =>
+      raw.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+
+  ({bool isLocked, String? coverId, String? overridePath})
+  _readLockedCoverForId(String albumId, {AlbumItem? fallback}) {
+    final prefs = _preferences;
+    final prefId = prefs?.getString('cover.$albumId');
+    final prefPath = prefs?.getString('cover.path.$albumId');
+    final prefLocked = prefs?.getBool('cover.lock.$albumId');
+    final coverId = (prefId != null && prefId.isNotEmpty)
+        ? prefId
+        : (fallback?.customCoverAssetId?.isNotEmpty == true
+              ? fallback!.customCoverAssetId
+              : null);
+    final overridePath = (prefPath != null && prefPath.isNotEmpty)
+        ? prefPath
+        : fallback?.coverOverridePath;
+    final isLocked =
+        prefLocked ??
+        (fallback?.isCustomCoverLocked ?? false) ||
+            (coverId != null && coverId.isNotEmpty) ||
+            (overridePath != null && overridePath.isNotEmpty);
+    if (isLocked && prefLocked == null && coverId != null && prefs != null) {
+      unawaited(prefs.setBool('cover.lock.$albumId', true));
+    }
+    return (
+      isLocked: isLocked,
+      coverId: isLocked ? coverId : null,
+      overridePath: isLocked ? overridePath : null,
+    );
+  }
+
+  Future<void> _prewarmCoverFileProvider(String path) async {
+    try {
+      final completer = Completer<void>();
+      final provider = ResizeImage(FileImage(File(path)), width: 360);
+      final stream = provider.resolve(ImageConfiguration.empty);
+      late final ImageStreamListener listener;
+      listener = ImageStreamListener(
+        (image, synchronousCall) {
+          stream.removeListener(listener);
+          if (!completer.isCompleted) completer.complete();
+        },
+        onError: (error, stackTrace) {
+          stream.removeListener(listener);
+          if (!completer.isCompleted) completer.complete();
+        },
+      );
+      stream.addListener(listener);
+      await completer.future.timeout(
+        const Duration(milliseconds: 500),
+        onTimeout: () {
+          stream.removeListener(listener);
+        },
+      );
+    } catch (_) {}
+  }
+
+  void _cleanupOldCustomCoverFiles(
+    Directory customDir,
+    String safeAlbumKey,
+    String keepPath,
+  ) {
+    try {
+      if (!customDir.existsSync()) return;
+      final prefix = '${safeAlbumKey}_';
+      for (final entity in customDir.listSync()) {
+        if (entity is File &&
+            entity.path != keepPath &&
+            entity.uri.pathSegments.last.startsWith(prefix)) {
+          try {
+            entity.deleteSync();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  void changeAlbumCover(String albumId, MediaItem cover) {
+    final epoch = ++_snapshotWriteEpoch;
+    _pendingMissingLockedCovers.remove(albumId);
+    _lockedCoverItems[cover.id] = cover;
+    if (cover.assetEntity != null) {
+      _lockedCoverAssets[cover.id] = cover.assetEntity!;
+    }
     _preferences?.setString('cover.$albumId', cover.id);
+    _preferences?.setBool('cover.lock.$albumId', true);
+
+    final idx = _albums.indexWhere((a) => a.id == albumId);
+    if (idx != -1) {
+      final existing = _albums[idx];
+      _albums[idx] = existing.copyWith(
+        customCover: cover,
+        coverAsset: cover.assetEntity,
+        customCoverAssetId: cover.id,
+        isCustomCoverLocked: true,
+        cachedCoverPath: existing.coverOverridePath ?? existing.cachedCoverPath,
+      );
+    }
+    final userFolderIdx = _userCreatedFolders.indexWhere(
+      (a) => a.id == albumId,
+    );
+    if (userFolderIdx != -1) {
+      _userCreatedFolders[userFolderIdx] = _userCreatedFolders[userFolderIdx]
+          .copyWith(
+            customCover: cover,
+            coverAsset: cover.assetEntity,
+            customCoverAssetId: cover.id,
+            isCustomCoverLocked: true,
+          );
+      _persistUserCreatedFolders();
+    }
+    notifyListeners();
+    unawaited(_persistSingleAlbumCover(albumId, cover, epoch));
+  }
+
+  Future<void> _persistSingleAlbumCover(
+    String albumId,
+    MediaItem cover,
+    int epoch,
+  ) async {
+    try {
+      final support = await getApplicationSupportDirectory();
+      if (_snapshotWriteEpoch != epoch) return;
+      final customDir = Directory('${support.path}/custom_covers');
+      await customDir.create(recursive: true);
+      final asset = cover.assetEntity ?? _lockedCoverAssets[cover.id];
+      String? coverPath;
+      if (asset != null) {
+        final bytes = await asset.thumbnailDataWithSize(
+          const ThumbnailSize.square(360),
+          quality: 90,
+        );
+        if (_snapshotWriteEpoch != epoch) return;
+        if (bytes != null) {
+          final safeAlbumKey = _safeCoverFileKey(albumId);
+          final safeCoverKey = _safeCoverFileKey(cover.id);
+          coverPath =
+              '${customDir.path}/${safeAlbumKey}_${safeCoverKey}_$epoch.jpg';
+          await File(coverPath).writeAsBytes(bytes, flush: true);
+          await _prewarmCoverFileProvider(coverPath);
+          _cleanupOldCustomCoverFiles(customDir, safeAlbumKey, coverPath);
+        }
+      }
+      if (_snapshotWriteEpoch != epoch) return;
+      if (coverPath != null) {
+        await _preferences?.setString('cover.path.$albumId', coverPath);
+        final idx = _albums.indexWhere((a) => a.id == albumId);
+        if (idx != -1 && _albums[idx].customCoverAssetId == cover.id) {
+          final previousCached = _albums[idx].cachedCoverPath;
+          _albums[idx] = _albums[idx].copyWith(
+            coverOverridePath: coverPath,
+            cachedCoverPath: coverPath,
+            isCustomCoverLocked: true,
+          );
+          if (previousCached != null &&
+              previousCached.isNotEmpty &&
+              previousCached != coverPath) {
+            _evictCoverImageCache(previousCached);
+          }
+        }
+        final userFolderIdx = _userCreatedFolders.indexWhere(
+          (a) => a.id == albumId,
+        );
+        if (userFolderIdx != -1) {
+          _userCreatedFolders[userFolderIdx] =
+              _userCreatedFolders[userFolderIdx].copyWith(
+                coverOverridePath: coverPath,
+                cachedCoverPath: coverPath,
+                isCustomCoverLocked: true,
+              );
+          _persistUserCreatedFolders();
+        }
+      }
+      final cacheFile = File('${support.path}/albums_cache.json');
+      if (await cacheFile.exists()) {
+        final decoded = (jsonDecode(await cacheFile.readAsString()) as List)
+            .whereType<Map>()
+            .map((e) => Map<String, Object?>.from(e))
+            .toList();
+        for (var i = 0; i < decoded.length; i++) {
+          if (decoded[i]['id'] == albumId) {
+            decoded[i]['customCoverAssetId'] = cover.id;
+            decoded[i]['isCustomCoverLocked'] = true;
+            if (coverPath != null) {
+              decoded[i]['coverOverridePath'] = coverPath;
+              decoded[i]['resolvedCoverFilePath'] = coverPath;
+            }
+            break;
+          }
+        }
+        if (_snapshotWriteEpoch != epoch) return;
+        await cacheFile.writeAsString(jsonEncode(decoded), flush: true);
+      }
+      _safeNotify();
+    } catch (_) {}
+  }
+
+  void _safeNotify() {
+    if (!_isDisposed) notifyListeners();
+  }
+
+  void resetAlbumCover(String albumId) {
+    ++_snapshotWriteEpoch;
+    _pendingMissingLockedCovers.remove(albumId);
+    final previousPath = _preferences?.getString('cover.path.$albumId');
+    _preferences?.remove('cover.$albumId');
+    _preferences?.remove('cover.lock.$albumId');
+    _preferences?.remove('cover.path.$albumId');
+    _deleteCachedCoverFile(albumId, previousPath);
+
+    final idx = _albums.indexWhere((a) => a.id == albumId);
+    if (idx != -1) {
+      final album = _albums[idx];
+      _deleteCachedCoverFile(albumId, album.coverOverridePath);
+      _deleteCachedCoverFile(albumId, album.cachedCoverPath);
+      final autoFallback =
+          album.items.firstOrNull?.assetEntity ??
+          album.photoCoverAsset ??
+          album.videoCoverAsset;
+      _albums[idx] = album.copyWith(
+        isCustomCoverLocked: false,
+        clearCustomCover: true,
+        clearCoverAsset: true,
+        clearCustomCoverAssetId: true,
+        clearCoverOverridePath: true,
+        clearCachedCoverPath: true,
+        coverAsset: autoFallback,
+      );
+    }
+    final userFolderIdx = _userCreatedFolders.indexWhere(
+      (a) => a.id == albumId,
+    );
+    if (userFolderIdx != -1) {
+      _userCreatedFolders[userFolderIdx] = _userCreatedFolders[userFolderIdx]
+          .copyWith(
+            isCustomCoverLocked: false,
+            clearCustomCover: true,
+            clearCoverAsset: true,
+            clearCustomCoverAssetId: true,
+            clearCoverOverridePath: true,
+            clearCachedCoverPath: true,
+          );
+      _persistUserCreatedFolders();
+    }
     _persistAlbumSnapshot();
     notifyListeners();
   }
 
-  void resetAlbumCover(String albumId) {
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    final album = _albums[idx];
-    _albums[idx] = album.copyWith(
-      clearCustomCover: true,
-      clearCoverAsset: true,
-      clearCustomCoverAssetId: true,
-      clearCachedCoverPath: true,
-      coverAsset: album.items.firstOrNull?.assetEntity,
-    );
-    _preferences?.remove('cover.$albumId');
-    _persistAlbumSnapshot();
-    notifyListeners();
+  Future<void> _hydrateAndVerifyLockedCovers() async {
+    if (_verifyingLockedCovers || !_permissions.hasMediaAccess) return;
+    if (!_albums.any((a) => !a.isGroup && a.pathEntity != null)) return;
+    _verifyingLockedCovers = true;
+    try {
+      final lockedSnapshots = [
+        for (final album in _albums)
+          if (album.isCustomCoverLocked) album,
+      ];
+      var changed = false;
+      final candidatesForRecheck = <({String albumId, String coverId})>[];
+      for (final album in lockedSnapshots) {
+        final coverId = album.customCoverAssetId;
+        if (coverId == null || coverId.isEmpty) continue;
+        final cachedEntity =
+            album.customCover?.assetEntity ??
+            album.coverAsset ??
+            _lockedCoverAssets[coverId];
+        AssetEntity? entity = cachedEntity;
+        bool existsOnDevice = false;
+        if (entity != null) {
+          try {
+            existsOnDevice = await entity.exists;
+          } catch (_) {
+            existsOnDevice = true;
+          }
+        }
+        if (entity == null || !existsOnDevice) {
+          final fetched = await AssetEntity.fromId(coverId);
+          if (fetched != null) {
+            entity = fetched;
+            try {
+              existsOnDevice = await fetched.exists;
+            } catch (_) {
+              existsOnDevice = true;
+            }
+          } else {
+            existsOnDevice = false;
+          }
+        }
+        if (entity != null && existsOnDevice) {
+          _lockedCoverAssets[coverId] = entity;
+          _pendingMissingLockedCovers.remove(album.id);
+          final idx = _albums.indexWhere((a) => a.id == album.id);
+          if (idx != -1 && _albums[idx].customCoverAssetId == coverId) {
+            final current = _albums[idx];
+            if (current.coverAsset?.id != entity.id) {
+              _albums[idx] = current.copyWith(coverAsset: entity);
+              changed = true;
+            }
+            final overridePath =
+                current.coverOverridePath ?? current.cachedCoverPath;
+            if (overridePath == null || !File(overridePath).existsSync()) {
+              final mediaItem =
+                  current.customCover ??
+                  _lockedCoverItems[coverId] ??
+                  MediaItem(
+                    id: entity.id,
+                    title: entity.title ?? 'Cover',
+                    dateLabel: '',
+                    monthYear: '',
+                    palette: current.coverPalette,
+                    artVariant: 0,
+                    isVideo: entity.type == AssetType.video,
+                    assetEntity: entity,
+                  );
+              _lockedCoverItems[coverId] = mediaItem;
+              unawaited(
+                _persistSingleAlbumCover(
+                  album.id,
+                  mediaItem,
+                  ++_snapshotWriteEpoch,
+                ),
+              );
+            }
+          }
+        } else {
+          final overridePath = album.coverOverridePath ?? album.cachedCoverPath;
+          final localReadable =
+              overridePath != null && File(overridePath).existsSync();
+          if (!localReadable || !existsOnDevice) {
+            candidatesForRecheck.add((albumId: album.id, coverId: coverId));
+          }
+        }
+      }
+      if (changed) _safeNotify();
+      if (candidatesForRecheck.isNotEmpty) {
+        unawaited(_confirmAndClearMissingLockedCovers(candidatesForRecheck));
+      }
+    } finally {
+      _verifyingLockedCovers = false;
+    }
+  }
+
+  Future<void> _confirmAndClearMissingLockedCovers(
+    List<({String albumId, String coverId})> candidates,
+  ) async {
+    for (final entry in candidates) {
+      _pendingMissingLockedCovers[entry.albumId] = entry.coverId;
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (_isDisposed || !_permissions.hasMediaAccess) return;
+    if (!_albums.any((a) => !a.isGroup && a.pathEntity != null)) return;
+    for (final entry in candidates) {
+      if (_isDisposed) return;
+      if (_pendingMissingLockedCovers[entry.albumId] != entry.coverId) {
+        continue;
+      }
+      final currentIdx = _albums.indexWhere((a) => a.id == entry.albumId);
+      if (currentIdx == -1) continue;
+      final current = _albums[currentIdx];
+      if (!current.isCustomCoverLocked ||
+          current.customCoverAssetId != entry.coverId) {
+        continue;
+      }
+      final recheck = await AssetEntity.fromId(entry.coverId);
+      if (_isDisposed) return;
+      var recheckExists = false;
+      if (recheck != null) {
+        try {
+          recheckExists = await recheck.exists;
+        } catch (_) {
+          recheckExists = true;
+        }
+      }
+      if (_isDisposed) return;
+      if (recheck != null && recheckExists) {
+        _lockedCoverAssets[entry.coverId] = recheck;
+        _pendingMissingLockedCovers.remove(entry.albumId);
+        _albums[currentIdx] = current.copyWith(coverAsset: recheck);
+        _safeNotify();
+        continue;
+      }
+      final overridePath = current.coverOverridePath ?? current.cachedCoverPath;
+      final overrideReadable =
+          overridePath != null &&
+          File(overridePath).existsSync() &&
+          File(overridePath).lengthSync() > 0;
+      if (!recheckExists && !overrideReadable) {
+        _pendingMissingLockedCovers.remove(entry.albumId);
+        resetAlbumCover(entry.albumId);
+      } else if (!recheckExists && _albums.any((a) => a.items.isNotEmpty)) {
+        // Source asset confirmed deleted twice while MediaStore & device folders are active.
+        _pendingMissingLockedCovers.remove(entry.albumId);
+        resetAlbumCover(entry.albumId);
+      }
+    }
   }
 
   void toggleMediaFavorite(String albumId, String mediaId) {
@@ -1705,14 +3192,82 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void renameMediaItem(String albumId, String mediaId, String newTitle) {
+  bool _updateAlbumItemsInList(
+    List<AlbumItem> list,
+    String albumId,
+    List<MediaItem> updatedItems,
+  ) {
+    for (var i = 0; i < list.length; i++) {
+      final album = list[i];
+      if (album.id == albumId) {
+        list[i] = album.copyWith(items: updatedItems);
+        return true;
+      }
+      if (album.isGroup) {
+        final members = List<AlbumItem>.from(album.groupedAlbums);
+        if (_updateAlbumItemsInList(members, albumId, updatedItems)) {
+          list[i] = album.copyWith(groupedAlbums: members);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Updates every copy of the item (e.g. in "All" and grouped albums), not just one.
+  void _retitleMediaInAlbums(
+    List<AlbumItem> list,
+    String mediaId,
+    String title,
+  ) {
+    for (var i = 0; i < list.length; i++) {
+      var album = list[i];
+      if (album.items.any((m) => m.id == mediaId)) {
+        album = album.copyWith(
+          items: album.items
+              .map((m) => m.id == mediaId ? m.copyWith(title: title) : m)
+              .toList(),
+        );
+      }
+      if (album.isGroup) {
+        final members = List<AlbumItem>.from(album.groupedAlbums);
+        _retitleMediaInAlbums(members, mediaId, title);
+        album = album.copyWith(groupedAlbums: members);
+      }
+      list[i] = album;
+    }
+  }
+
+  void _scheduleMediaResync() {
+    _suppressMediaRefreshUntil = null;
+    _mediaChangeDebounce?.cancel();
+    _mediaChangeDebounce = Timer(const Duration(milliseconds: 900), () {
+      unawaited(refreshMediaIfPermitted());
+    });
+  }
+
+  Future<bool> renameMediaItem(
+    String albumId,
+    String mediaId,
+    String newTitle,
+  ) async {
     final trimmed = newTitle.trim();
-    if (trimmed.isEmpty) return;
-    final albumIdx = _albums.indexWhere((a) => a.id == albumId);
-    if (albumIdx == -1) return;
-    final album = _albums[albumIdx];
-    final target = album.items.where((m) => m.id == mediaId).firstOrNull;
-    if (target == null) return;
+    if (trimmed.isEmpty) return false;
+    AlbumItem? album = findAlbumById(albumId);
+    MediaItem? target = album?.items.where((m) => m.id == mediaId).firstOrNull;
+    if (target == null) {
+      for (final entry in _collectSearchableAlbums(_albums)) {
+        final found = entry.album.items
+            .where((m) => m.id == mediaId)
+            .firstOrNull;
+        if (found != null) {
+          album = entry.album;
+          target = found;
+          break;
+        }
+      }
+    }
+    if (album == null || target == null) return false;
 
     final existingExt = extractMediaExtension(target);
     final safeBase = stripFilenameExtension(trimmed);
@@ -1720,24 +3275,54 @@ class GalleryController extends ChangeNotifier {
         ? '$safeBase$existingExt'
         : safeBase;
 
-    if (_mediaService is PhotoManagerMediaService) {
-      _mediaService.renameAssetFile(target, finalName);
+    void showTitle(String title) {
+      _retitleMediaInAlbums(_albums, mediaId, title);
+      for (var i = 0; i < _exploreMediaItems.length; i++) {
+        if (_exploreMediaItems[i].id == mediaId) {
+          _exploreMediaItems[i] = _exploreMediaItems[i].copyWith(title: title);
+        }
+      }
+      notifyListeners();
     }
 
-    final updatedItems = album.items.map((item) {
-      if (item.id == mediaId) {
-        return item.copyWith(title: finalName);
+    final realFiles = _mediaService is PhotoManagerMediaService;
+    if (realFiles) {
+      final previousTitle = target.title;
+      showTitle(finalName);
+      final ok = await _mediaService.renameAssetFile(target, finalName);
+      if (!ok) {
+        showTitle(previousTitle);
+        unawaited(
+          FileActivityNotifications.instance.notify(
+            'Rename failed',
+            'Could not rename "${target.title}". Check All files access in Settings.',
+          ),
+        );
+        return false;
       }
-      return item;
-    }).toList();
-    _albums[albumIdx] = album.copyWith(items: updatedItems);
-    notifyListeners();
+      _scheduleMediaResync();
+    } else {
+      _customMediaTitles[mediaId] = finalName;
+      _preferences?.setString(
+        'media.customTitles',
+        jsonEncode(_customMediaTitles),
+      );
+    }
+    _recordMediaAliases(mediaId, [
+      target.title,
+      target.assetEntity?.title,
+      trimmed,
+      finalName,
+    ]);
+
+    showTitle(finalName);
     unawaited(
       FileActivityNotifications.instance.notify(
         'File renamed',
         'Renamed "${target.title}" to "$finalName"',
       ),
     );
+    return true;
   }
 
   static String extractMediaExtension(MediaItem item) {
@@ -1813,8 +3398,8 @@ class GalleryController extends ChangeNotifier {
       );
     }
 
-    final albumIdx = _albums.indexWhere((a) => a.id == albumId);
-    if (albumIdx == -1) {
+    final album = findAlbumById(albumId);
+    if (album == null) {
       return BatchRenameResult(
         renamedCount: 0,
         skippedCount: orderedMediaIds.length,
@@ -1822,8 +3407,6 @@ class GalleryController extends ChangeNotifier {
         lastPreview: '',
       );
     }
-
-    final album = _albums[albumIdx];
     final selectedSet = orderedMediaIds.toSet();
     final usedNames = <String>{
       for (final item in album.items)
@@ -1897,6 +3480,8 @@ class GalleryController extends ChangeNotifier {
 
       usedNames.add(candidate.toLowerCase());
       newNames[id] = candidate;
+      _retitleMediaInAlbums(_albums, id, candidate);
+      notifyListeners();
       firstPreview ??= candidate;
       lastPreview = candidate;
       renamedCount++;
@@ -1904,18 +3489,44 @@ class GalleryController extends ChangeNotifier {
     }
 
     if (newNames.isNotEmpty) {
-      final latestIdx = _albums.indexWhere((a) => a.id == albumId);
-      if (latestIdx != -1) {
-        final current = _albums[latestIdx];
+      for (final entry in newNames.entries) {
+        final orig = itemsById[entry.key];
+        if (_mediaService is! PhotoManagerMediaService) {
+          _customMediaTitles[entry.key] = entry.value;
+        }
+        _recordMediaAliases(entry.key, [
+          orig?.title,
+          orig?.assetEntity?.title,
+          entry.value,
+        ], persist: false);
+      }
+      if (_mediaService is! PhotoManagerMediaService) {
+        _preferences?.setString(
+          'media.customTitles',
+          jsonEncode(_customMediaTitles),
+        );
+      }
+      _persistTitleAliases();
+      final current = findAlbumById(albumId);
+      if (current != null) {
         final updatedItems = current.items.map((item) {
           final updatedTitle = newNames[item.id];
           return updatedTitle != null
               ? item.copyWith(title: updatedTitle)
               : item;
         }).toList();
-        _albums[latestIdx] = current.copyWith(items: updatedItems);
-        notifyListeners();
+        _updateAlbumItemsInList(_albums, albumId, updatedItems);
       }
+      for (var i = 0; i < _exploreMediaItems.length; i++) {
+        final updatedTitle = newNames[_exploreMediaItems[i].id];
+        if (updatedTitle != null) {
+          _exploreMediaItems[i] = _exploreMediaItems[i].copyWith(
+            title: updatedTitle,
+          );
+        }
+      }
+      notifyListeners();
+      if (_mediaService is PhotoManagerMediaService) _scheduleMediaResync();
     }
 
     return BatchRenameResult(
@@ -1940,6 +3551,7 @@ class GalleryController extends ChangeNotifier {
     final dst = _albums[dstIdx];
     final moving = src.items.where((m) => mediaIds.contains(m.id)).toList();
     if (moving.isEmpty) return;
+    _suppressMediaRefreshUntil = DateTime.now().add(const Duration(seconds: 2));
     final transferTitle = 'Moving to "${dst.title}"';
     transferProgress.value = TransferProgress(transferTitle, 0, moving.length);
     unawaited(
@@ -1948,31 +3560,51 @@ class GalleryController extends ChangeNotifier {
         total: moving.length,
       ),
     );
-    for (var index = 0; index < moving.length; index++) {
-      await _mediaService.moveAssetsToAlbum([moving[index]], dst);
-      _updateTransferProgress(transferTitle, index + 1, moving.length);
-    }
+    var completed = false;
+    try {
+      for (var index = 0; index < moving.length; index++) {
+        await _mediaService.moveAssetsToAlbum([moving[index]], dst);
+        _updateTransferProgress(transferTitle, index + 1, moving.length);
+      }
 
-    final remaining = src.items.where((m) => !mediaIds.contains(m.id)).toList();
-    _albums[srcIdx] = src.copyWith(
-      items: remaining,
-      displayItemCount: (src.displayItemCount - moving.length).clamp(0, 999999),
-    );
-    _albums[dstIdx] = dst.copyWith(
-      items: [
-        ...moving.map((m) => m.copyWith(sourceAlbumId: targetAlbumId)),
-        ...dst.items,
-      ],
-      displayItemCount: dst.displayItemCount + moving.length,
-    );
-    _pruneEmptyContainers();
-    _finishTransferProgress(transferTitle, moving.length);
-    notifyListeners();
-    unawaited(
-      FileActivityNotifications.instance.finishProgress(
-        'Moved ${moving.length} items to "${dst.title}"',
-      ),
-    );
+      final remaining = src.items
+          .where((m) => !mediaIds.contains(m.id))
+          .toList();
+      _albums[srcIdx] = src.copyWith(
+        items: remaining,
+        displayItemCount: (src.displayItemCount - moving.length).clamp(
+          0,
+          999999,
+        ),
+      );
+      _albums[dstIdx] = dst.copyWith(
+        items: [
+          ...moving.map((m) => m.copyWith(sourceAlbumId: targetAlbumId)),
+          ...dst.items,
+        ],
+        displayItemCount: dst.displayItemCount + moving.length,
+      );
+      _pruneEmptyContainers();
+      _finishTransferProgress(transferTitle, moving.length);
+      notifyListeners();
+      completed = true;
+      unawaited(
+        FileActivityNotifications.instance.finishProgress(
+          'Moved ${moving.length} items to "${dst.title}"',
+        ),
+      );
+    } finally {
+      if (!completed) {
+        transferProgress.value = null;
+        transferMinimized = false;
+        notifyListeners();
+        unawaited(
+          FileActivityNotifications.instance.cancelProgress(
+            failureMessage: 'Could not finish moving items to "${dst.title}".',
+          ),
+        );
+      }
+    }
   }
 
   Future<void> copyItemsToAlbum(
@@ -1988,51 +3620,75 @@ class GalleryController extends ChangeNotifier {
     final dst = _albums[dstIdx];
     final copying = src.items.where((m) => mediaIds.contains(m.id)).toList();
     if (copying.isEmpty) return;
+    _suppressMediaRefreshUntil = DateTime.now().add(const Duration(seconds: 2));
     final transferTitle = 'Copying to "${dst.title}"';
     transferProgress.value = TransferProgress(transferTitle, 0, copying.length);
     unawaited(
       FileActivityNotifications.instance.showProgress(
         progress: 0,
         total: copying.length,
+        icon: FileActivityNotifications.copyIcon,
       ),
     );
-    for (var index = 0; index < copying.length; index++) {
-      await _mediaService.copyAssetsToAlbum([copying[index]], dst);
-      _updateTransferProgress(transferTitle, index + 1, copying.length);
-    }
+    var completed = false;
+    try {
+      for (var index = 0; index < copying.length; index++) {
+        await _mediaService.copyAssetsToAlbum([copying[index]], dst);
+        _updateTransferProgress(
+          transferTitle,
+          index + 1,
+          copying.length,
+          icon: FileActivityNotifications.copyIcon,
+        );
+      }
 
-    final copies = copying
-        .map(
-          (m) => MediaItem(
-            id: '${m.id}_copy_${DateTime.now().microsecondsSinceEpoch}',
-            title: m.title,
-            dateLabel: m.dateLabel,
-            monthYear: m.monthYear,
-            palette: m.palette,
-            artVariant: m.artVariant,
-            isVideo: m.isVideo,
-            isGif: m.isGif,
-            durationLabel: m.durationLabel,
-            isFavorite: m.isFavorite,
-            aspectRatio: m.aspectRatio,
-            assetEntity: m.assetEntity,
-            sourceAlbumId: targetAlbumId,
-            sizeLabel: m.sizeLabel,
+      final copies = copying
+          .map(
+            (m) => MediaItem(
+              id: '${m.id}_copy_${DateTime.now().microsecondsSinceEpoch}',
+              title: m.title,
+              dateLabel: m.dateLabel,
+              monthYear: m.monthYear,
+              palette: m.palette,
+              artVariant: m.artVariant,
+              isVideo: m.isVideo,
+              isGif: m.isGif,
+              durationLabel: m.durationLabel,
+              isFavorite: m.isFavorite,
+              aspectRatio: m.aspectRatio,
+              assetEntity: m.assetEntity,
+              sourceAlbumId: targetAlbumId,
+              sizeLabel: m.sizeLabel,
+            ),
+          )
+          .toList();
+
+      _albums[dstIdx] = dst.copyWith(
+        items: [...copies, ...dst.items],
+        displayItemCount: dst.displayItemCount + copies.length,
+      );
+      _finishTransferProgress(transferTitle, copying.length);
+      notifyListeners();
+      completed = true;
+      unawaited(
+        FileActivityNotifications.instance.finishProgress(
+          'Copied ${copying.length} items to "${dst.title}"',
+          icon: FileActivityNotifications.copyIcon,
+        ),
+      );
+    } finally {
+      if (!completed) {
+        transferProgress.value = null;
+        transferMinimized = false;
+        notifyListeners();
+        unawaited(
+          FileActivityNotifications.instance.cancelProgress(
+            failureMessage: 'Could not finish copying items to "${dst.title}".',
+            icon: FileActivityNotifications.copyIcon,
           ),
-        )
-        .toList();
-
-    _albums[dstIdx] = dst.copyWith(
-      items: [...copies, ...dst.items],
-      displayItemCount: dst.displayItemCount + copies.length,
-    );
-    _finishTransferProgress(transferTitle, copying.length);
-    notifyListeners();
-    unawaited(
-      FileActivityNotifications.instance.finishProgress(
-        'Copied ${copying.length} items to "${dst.title}"',
-      ),
-    );
+        );
+      }
+    }
   }
 
   void moveItemsToVault(String albumId, Set<String> mediaIds) {
@@ -2083,45 +3739,214 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<bool> permanentlyDeleteVaultItems(Set<String> mediaIds) async {
-    final allowed = await verifyStoragePermissionForAction();
-    if (!allowed) return false;
     final targets = _vaultItems
         .where((item) => mediaIds.contains(item.id))
         .toList();
     if (targets.isEmpty) return false;
-    await _mediaService.deleteAssetsPermanently(targets);
+    try {
+      await _mediaService.deleteAssetsPermanently(targets);
+    } catch (_) {
+      return false;
+    }
     _vaultItems.removeWhere((item) => mediaIds.contains(item.id));
     notifyListeners();
     return true;
   }
 
-  Future<bool> moveItemsToTrash(String albumId, Set<String> mediaIds) async {
-    final allowed = await verifyStoragePermissionForAction();
-    if (!allowed) return false;
+  List<MediaItem> _collectMediaItemsByIds(
+    String preferredAlbumId,
+    Set<String> mediaIds,
+  ) {
+    final collected = <String, MediaItem>{};
+    final preferred = findAlbumById(preferredAlbumId);
+    if (preferred != null) {
+      for (final m in preferred.items) {
+        if (mediaIds.contains(m.id)) {
+          collected.putIfAbsent(
+            m.id,
+            () => m.copyWith(sourceAlbumId: m.sourceAlbumId ?? preferred.id),
+          );
+        }
+      }
+    }
+    if (collected.length < mediaIds.length) {
+      for (final entry in _collectSearchableAlbums(_albums)) {
+        for (final m in entry.album.items) {
+          if (mediaIds.contains(m.id)) {
+            collected.putIfAbsent(
+              m.id,
+              () =>
+                  m.copyWith(sourceAlbumId: m.sourceAlbumId ?? entry.album.id),
+            );
+          }
+        }
+      }
+    }
+    if (collected.length < mediaIds.length) {
+      for (final m in _exploreMediaItems) {
+        if (mediaIds.contains(m.id)) {
+          collected.putIfAbsent(m.id, () => m);
+        }
+      }
+    }
+    return collected.values.toList();
+  }
 
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return false;
-    final album = _albums[idx];
-    final moving = album.items
-        .where((m) => mediaIds.contains(m.id))
-        .map((m) => m.copyWith(sourceAlbumId: albumId))
-        .toList();
-    if (moving.isEmpty) return false;
+  bool _removeMediaIdsFromAlbumList(
+    List<AlbumItem> list,
+    Set<String> mediaIds,
+  ) {
+    var changed = false;
+    for (var i = 0; i < list.length; i++) {
+      final album = list[i];
+      if (album.isGroup && album.groupedAlbums.isNotEmpty) {
+        final members = List<AlbumItem>.from(album.groupedAlbums);
+        if (_removeMediaIdsFromAlbumList(members, mediaIds)) {
+          changed = true;
+          list[i] = album.copyWith(
+            groupedAlbums: members,
+            displayItemCount: members.fold<int>(
+              0,
+              (sum, c) => sum + c.displayItemCount,
+            ),
+          );
+        }
+        continue;
+      }
+      final beforeCount = album.items.length;
+      final remaining = album.items
+          .where((m) => !mediaIds.contains(m.id))
+          .toList();
+      final removedHere = beforeCount - remaining.length;
+      if (removedHere > 0) {
+        changed = true;
+        list[i] = album.copyWith(
+          items: remaining,
+          displayItemCount: (album.displayItemCount - removedHere).clamp(
+            0,
+            999999,
+          ),
+        );
+      }
+    }
+    return changed;
+  }
 
-    await _mediaService.moveAssetsToTrash(moving);
-    _trashItems.insertAll(0, moving);
-    final remaining = album.items
-        .where((m) => !mediaIds.contains(m.id))
-        .toList();
-    _albums[idx] = album.copyWith(
-      items: remaining,
-      displayItemCount: (album.displayItemCount - moving.length).clamp(
-        0,
-        999999,
+  void _removeMediaIdsFromState(
+    Set<String> mediaIds, {
+    bool removeFromTrash = false,
+  }) {
+    if (mediaIds.isEmpty) return;
+    _removeMediaIdsFromAlbumList(_albums, mediaIds);
+    _exploreMediaItems.removeWhere((m) => mediaIds.contains(m.id));
+    _vaultItems.removeWhere((m) => mediaIds.contains(m.id));
+    if (removeFromTrash) {
+      _trashItems.removeWhere((m) => mediaIds.contains(m.id));
+    }
+    if (activeVideoItem != null && mediaIds.contains(activeVideoItem!.id)) {
+      unawaited(stopActiveVideoPlayback());
+    }
+    _pruneEmptyContainers();
+  }
+
+  bool _restoreMediaItemToAlbumList(
+    List<AlbumItem> list,
+    String targetId,
+    MediaItem item,
+  ) {
+    for (var i = 0; i < list.length; i++) {
+      final album = list[i];
+      if (album.id == targetId && !album.isGroup) {
+        if (!album.items.any((m) => m.id == item.id)) {
+          list[i] = album.copyWith(
+            items: [item, ...album.items],
+            displayItemCount: album.displayItemCount + 1,
+          );
+        }
+        return true;
+      }
+      if (album.isGroup && album.groupedAlbums.isNotEmpty) {
+        final members = List<AlbumItem>.from(album.groupedAlbums);
+        if (_restoreMediaItemToAlbumList(members, targetId, item)) {
+          list[i] = album.copyWith(
+            groupedAlbums: members,
+            displayItemCount: members.fold<int>(
+              0,
+              (sum, c) => sum + c.displayItemCount,
+            ),
+          );
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Future<bool> permanentlyDeleteMediaItem(
+    String albumId,
+    MediaItem item,
+  ) async {
+    _suppressMediaRefreshUntil = DateTime.now().add(const Duration(seconds: 2));
+    try {
+      await _mediaService.deleteAssetsPermanently([item]);
+    } catch (_) {
+      return false;
+    }
+
+    _removeMediaIdsFromState({item.id}, removeFromTrash: true);
+    _persistAlbumSnapshot();
+    notifyListeners();
+    if (_albums.any(
+      (a) => a.isCustomCoverLocked && a.customCoverAssetId == item.id,
+    )) {
+      unawaited(_hydrateAndVerifyLockedCovers());
+    }
+    unawaited(
+      FileActivityNotifications.instance.notify(
+        'File deleted',
+        'Deleted "${item.title}" permanently',
       ),
     );
-    _pruneEmptyContainers();
+    return true;
+  }
+
+  Future<bool> moveItemsToTrash(String albumId, Set<String> mediaIds) async {
+    if (mediaIds.isEmpty) return false;
+    _suppressMediaRefreshUntil = DateTime.now().add(const Duration(seconds: 2));
+
+    final alreadyTrashedIds = _trashItems
+        .where((m) => mediaIds.contains(m.id))
+        .map((m) => m.id)
+        .toSet();
+    if (alreadyTrashedIds.length == mediaIds.length) {
+      return permanentlyDeleteTrashItems(mediaIds);
+    }
+
+    final moving = _collectMediaItemsByIds(albumId, mediaIds);
+    if (moving.isEmpty) return false;
+
+    try {
+      await _mediaService.moveAssetsToTrash(moving);
+    } catch (_) {
+      return false;
+    }
+    final movedIds = moving.map((m) => m.id).toSet();
+    _removeMediaIdsFromState(movedIds);
+    final existingTrashIds = _trashItems.map((m) => m.id).toSet();
+    _trashItems.insertAll(
+      0,
+      moving.where((m) => !existingTrashIds.contains(m.id)),
+    );
+    _persistAlbumSnapshot();
     notifyListeners();
+    unawaited(
+      FileActivityNotifications.instance.notify(
+        'Moved to Trash',
+        moving.length == 1
+            ? 'Moved "${moving.first.title}" to Trash'
+            : 'Moved ${moving.length} items to Trash',
+      ),
+    );
     return true;
   }
 
@@ -2135,41 +3960,70 @@ class GalleryController extends ChangeNotifier {
         .toList();
     if (restoring.isEmpty) return;
 
-    await _mediaService.restoreAssetsFromTrash(restoring);
+    try {
+      await _mediaService.restoreAssetsFromTrash(restoring);
+    } catch (_) {
+      return;
+    }
     _trashItems.removeWhere((m) => mediaIds.contains(m.id));
     for (final item in restoring) {
       final targetId = item.sourceAlbumId;
-      final idx = targetId == null
-          ? (_albums.isNotEmpty ? 0 : -1)
-          : _albums.indexWhere((a) => a.id == targetId);
-      if (idx != -1) {
-        final album = _albums[idx];
-        _albums[idx] = album.copyWith(
-          items: [item, ...album.items],
-          displayItemCount: album.displayItemCount + 1,
-        );
+      if (targetId != null &&
+          _restoreMediaItemToAlbumList(_albums, targetId, item)) {
+        continue;
+      }
+      final fallbackIdx = _albums.indexWhere((a) => !a.isGroup);
+      if (fallbackIdx != -1) {
+        final album = _albums[fallbackIdx];
+        if (!album.items.any((m) => m.id == item.id)) {
+          _albums[fallbackIdx] = album.copyWith(
+            items: [item, ...album.items],
+            displayItemCount: album.displayItemCount + 1,
+          );
+        }
       }
     }
+    _exploreIndexComplete = false;
+    _persistAlbumSnapshot();
     notifyListeners();
   }
 
   Future<bool> permanentlyDeleteTrashItems(Set<String> mediaIds) async {
-    final allowed = await verifyStoragePermissionForAction();
-    if (!allowed) return false;
     final targets = _trashItems.where((m) => mediaIds.contains(m.id)).toList();
     if (targets.isEmpty) return false;
-    await _mediaService.deleteAssetsPermanently(targets);
-    _trashItems.removeWhere((m) => mediaIds.contains(m.id));
+    try {
+      await _mediaService.deleteAssetsPermanently(targets);
+    } catch (_) {
+      return false;
+    }
+    _removeMediaIdsFromState(mediaIds, removeFromTrash: true);
+    _persistAlbumSnapshot();
     notifyListeners();
+    if (targets.any(
+      (item) => _albums.any(
+        (a) => a.isCustomCoverLocked && a.customCoverAssetId == item.id,
+      ),
+    )) {
+      unawaited(_hydrateAndVerifyLockedCovers());
+    }
     return true;
   }
 
   Future<bool> emptyTrash() async {
-    final allowed = await verifyStoragePermissionForAction();
-    if (!allowed) return false;
-    await _mediaService.deleteAssetsPermanently(_trashItems);
-    _trashItems.clear();
+    if (_trashItems.isEmpty) return true;
+    final targets = List<MediaItem>.from(_trashItems);
+    try {
+      await _mediaService.deleteAssetsPermanently(targets);
+    } catch (_) {
+      return false;
+    }
+    _removeMediaIdsFromState(
+      targets.map((m) => m.id).toSet(),
+      removeFromTrash: true,
+    );
+    _persistAlbumSnapshot();
     notifyListeners();
+    unawaited(_hydrateAndVerifyLockedCovers());
     return true;
   }
 
@@ -2200,12 +4054,6 @@ class GalleryController extends ChangeNotifier {
 
   void _finishTransferProgress(String title, int total) {
     transferProgress.value = TransferProgress(title, total, total);
-    unawaited(
-      FileActivityNotifications.instance.showProgress(
-        progress: total,
-        total: total,
-      ),
-    );
     Future<void>.delayed(const Duration(milliseconds: 500), () {
       if (transferProgress.value?.total == total &&
           transferProgress.value?.title == title) {
@@ -2216,12 +4064,18 @@ class GalleryController extends ChangeNotifier {
     });
   }
 
-  void _updateTransferProgress(String title, int completed, int total) {
+  void _updateTransferProgress(
+    String title,
+    int completed,
+    int total, {
+    String icon = FileActivityNotifications.defaultIcon,
+  }) {
     transferProgress.value = TransferProgress(title, completed, total);
     unawaited(
       FileActivityNotifications.instance.showProgress(
         progress: completed,
         total: total,
+        icon: icon,
       ),
     );
   }
@@ -2376,6 +4230,35 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setSurfaceGreyColor(Color? color) {
+    if (color == null) {
+      _settings = _settings.copyWith(clearSurfaceGreyColor: true);
+      _preferences?.remove('settings.surfaceGreyColor');
+    } else {
+      _settings = _settings.copyWith(surfaceGreyColor: color);
+      _preferences?.setInt('settings.surfaceGreyColor', color.toARGB32());
+    }
+    notifyListeners();
+  }
+
+  Future<bool> _ensureCustomFontLoaded(String name, String path) async {
+    final family = SolariumTheme.fontFamilyFor('Custom: $name');
+    if (family == null) return false;
+    if (_loadedFontFamilies.contains(family)) return true;
+    final file = File(path);
+    if (!await file.exists()) return false;
+    try {
+      final bytes = await file.readAsBytes();
+      final data = ByteData.sublistView(Uint8List.fromList(bytes));
+      final loader = FontLoader(family)..addFont(Future.value(data));
+      await loader.load();
+      _loadedFontFamilies.add(family);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void setAppFont(String font) {
     if (font.startsWith('Custom:')) {
       final name = font.substring('Custom:'.length).trim();
@@ -2383,17 +4266,28 @@ class GalleryController extends ChangeNotifier {
         (entry) => entry['name'] == name,
         orElse: () => const <String, String>{},
       );
-      final path = imported['path'];
-      if (path == null && _settings.customFontPath == null) return;
+      final path = imported['path'] ?? _settings.customFontPath;
+      if (path == null) return;
       _settings = _settings.copyWith(
         appFont: font,
         customFontName: name,
-        customFontPath: path ?? _settings.customFontPath,
+        customFontPath: path,
       );
-    } else {
-      _settings = _settings.copyWith(appFont: font);
+      _preferences?.setString('settings.appFont', font);
+      _preferences?.setString('settings.customFontName', name);
+      _preferences?.setString('settings.customFontPath', path);
+      notifyListeners();
+      unawaited(
+        _ensureCustomFontLoaded(name, path).then((loaded) {
+          if (loaded) notifyListeners();
+        }),
+      );
+      return;
     }
+    _settings = _settings.copyWith(appFont: font, clearCustomFont: true);
     _preferences?.setString('settings.appFont', font);
+    _preferences?.remove('settings.customFontName');
+    _preferences?.remove('settings.customFontPath');
     notifyListeners();
   }
 
@@ -2402,24 +4296,37 @@ class GalleryController extends ChangeNotifier {
       final result = await _fontChannel.invokeMapMethod<String, dynamic>(
         'pickFontFile',
       );
-      final path = result?['path'] as String?;
+      final pickedPath = result?['path'] as String?;
       final name = result?['name'] as String?;
-      if (path == null || name == null) return false;
-      final bytes = await File(path).readAsBytes();
+      if (pickedPath == null || name == null) return false;
+      final bytes = await File(pickedPath).readAsBytes();
+      final supportDir = await getApplicationSupportDirectory();
+      final fontsDir = Directory('${supportDir.path}/fonts');
+      if (!await fontsDir.exists()) {
+        await fontsDir.create(recursive: true);
+      }
+      final persistedPath = '${fontsDir.path}/$name';
+      await File(persistedPath).writeAsBytes(bytes, flush: true);
+
+      final family = SolariumTheme.fontFamilyFor('Custom: $name');
+      if (family == null) return false;
       final data = ByteData.sublistView(Uint8List.fromList(bytes));
-      final loader = FontLoader(_uploadedFontFamily)
-        ..addFont(Future.value(data));
+      final loader = FontLoader(family)..addFont(Future.value(data));
       await loader.load();
+      _loadedFontFamilies.add(family);
+
       _settings = _settings.copyWith(
         appFont: 'Custom: $name',
         customFontName: name,
-        customFontPath: path,
+        customFontPath: persistedPath,
       );
       await _preferences?.setString('settings.appFont', 'Custom: $name');
       await _preferences?.setString('settings.customFontName', name);
-      await _preferences?.setString('settings.customFontPath', path);
-      _importedFonts.removeWhere((entry) => entry['path'] == path);
-      _importedFonts.add({'name': name, 'path': path});
+      await _preferences?.setString('settings.customFontPath', persistedPath);
+      _importedFonts.removeWhere(
+        (entry) => entry['name'] == name || entry['path'] == persistedPath,
+      );
+      _importedFonts.add({'name': name, 'path': persistedPath});
       await _preferences?.setStringList(
         'settings.importedFonts',
         _importedFonts
@@ -2457,10 +4364,18 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setAlbumMosaicMode(bool isMosaic) {
+    if (_settings.albumMosaicMode == isMosaic) return;
+    _settings = _settings.copyWith(albumMosaicMode: isMosaic);
+    _preferences?.setBool('settings.albumMosaicMode', isMosaic);
+    notifyListeners();
+  }
+
   void setGridColumns(int columns) {
-    final clamped = columns < 1 ? 1 : columns;
+    final clamped = columns.clamp(1, 32);
     if (_settings.gridColumns == clamped) return;
     _settings = _settings.copyWith(gridColumns: clamped);
+    _preferences?.setInt('settings.gridColumns', clamped);
     notifyListeners();
   }
 
@@ -2478,6 +4393,13 @@ class GalleryController extends ChangeNotifier {
     if (_settings.omnidirectionalSelection == enabled) return;
     _settings = _settings.copyWith(omnidirectionalSelection: enabled);
     _preferences?.setBool('settings.omnidirectionalSelection', enabled);
+    notifyListeners();
+  }
+
+  void setDeleteInstantly(bool enabled) {
+    if (_settings.deleteInstantly == enabled) return;
+    _settings = _settings.copyWith(deleteInstantly: enabled);
+    _preferences?.setBool('settings.deleteInstantly', enabled);
     notifyListeners();
   }
 
@@ -2499,6 +4421,14 @@ class GalleryController extends ChangeNotifier {
 
   void setStartVideosMuted(bool muted) {
     _settings = _settings.copyWith(startVideosMuted: muted);
+    notifyListeners();
+  }
+
+  void setVideoSkipSeconds(int seconds) {
+    final clamped = seconds.clamp(1, 10);
+    if (_settings.videoSkipSeconds == clamped) return;
+    _settings = _settings.copyWith(videoSkipSeconds: clamped);
+    _preferences?.setInt('settings.videoSkipSeconds', clamped);
     notifyListeners();
   }
 
@@ -2555,9 +4485,49 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  String? _customLanguageName;
+  Map<String, String> _customLanguageOverrides = const {};
+
+  String? get customLanguageName => _customLanguageName;
+
   void setAppLanguage(String lang) {
     _settings = _settings.copyWith(appLanguage: lang);
+    _preferences?.setString('settings.appLanguage', lang);
+    SolariumStrings.setActive(lang, customOverrides: _customLanguageOverrides);
     notifyListeners();
+  }
+
+  Future<bool> importLanguagePackFile(File file) async {
+    try {
+      final raw = await file.readAsString();
+      final decoded = jsonDecode(raw);
+      final parsed = SolariumStrings.parseLanguageJson(raw);
+      if (parsed.isEmpty) return false;
+      final fileName =
+          file.uri.pathSegments
+              .where((s) => s.isNotEmpty)
+              .lastOrNull
+              ?.replaceAll('.json', '') ??
+          'Uploaded';
+      final packName =
+          (decoded is Map &&
+              decoded['name'] is String &&
+              (decoded['name'] as String).trim().isNotEmpty)
+          ? (decoded['name'] as String).trim()
+          : fileName;
+      _customLanguageName = packName;
+      _customLanguageOverrides = parsed;
+      final label = 'Custom: $packName';
+      _preferences?.setString('settings.customLanguageName', packName);
+      _preferences?.setString(
+        'settings.customLanguageStrings',
+        jsonEncode(parsed),
+      );
+      setAppLanguage(label);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   void setAutoPlayVideos(bool autoPlay) {
@@ -2570,20 +4540,343 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void enableAutoCopy(String folderPath) {
+  Future<Directory> getDesignatedSolariumFolder() async {
+    if (Platform.isAndroid) {
+      try {
+        final publicDir = Directory(
+          '/storage/emulated/0/Documents/Solarium Gallery',
+        );
+        if (!await publicDir.exists()) {
+          await publicDir.create(recursive: true);
+        }
+        // Verify we can actually list/write in this directory
+        final probe = File('${publicDir.path}/.solarium_probe');
+        await probe.writeAsString('ok', flush: true);
+        await probe.delete();
+        return publicDir;
+      } catch (_) {}
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    final dir = Directory('${docs.path}/Solarium Gallery');
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<List<Directory>> getAvailableBackupRoots() async {
+    final roots = <Directory>[];
+    final seen = <String>{};
+    if (Platform.isAndroid) {
+      for (final path in const [
+        '/storage/emulated/0/Documents/Solarium Gallery',
+        '/storage/emulated/0/Documents',
+        '/storage/emulated/0/Download',
+        '/storage/emulated/0',
+      ]) {
+        try {
+          final dir = Directory(path);
+          if (await dir.exists() && seen.add(dir.path)) {
+            roots.add(dir);
+          }
+        } catch (_) {}
+      }
+    }
+    final appFolder = await getDesignatedSolariumFolder();
+    if (seen.add(appFolder.path)) {
+      roots.add(appFolder);
+    }
+    return roots;
+  }
+
+  Future<bool> enableAutoCopy(String folderPath) async {
+    var resolved = folderPath.trim();
+    if (resolved.isEmpty) {
+      final dir = await getDesignatedSolariumFolder();
+      resolved = dir.path;
+    }
     _settings = _settings.copyWith(
-      autoCopyFolder: folderPath,
+      autoCopyFolder: resolved,
       autoCopyEnabled: true,
     );
+    _preferences?.setBool('settings.autoCopyEnabled', true);
+    _preferences?.setString('settings.autoCopyFolder', resolved);
+    final saved = await saveSettingsBackupFile(folderPath: resolved);
     notifyListeners();
+    return saved != null;
   }
 
   void disableAutoCopy() {
-    _settings = _settings.copyWith(
-      clearAutoCopyFolder: true,
-      autoCopyEnabled: false,
-    );
+    _settings = _settings.copyWith(autoCopyEnabled: false);
+    _preferences?.setBool('settings.autoCopyEnabled', false);
     notifyListeners();
+  }
+
+  Future<void> setBackupFolder(String folderPath) async {
+    final trimmed = folderPath.trim();
+    if (trimmed.isEmpty) return;
+    final dir = Directory(trimmed);
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    _settings = _settings.copyWith(autoCopyFolder: dir.path);
+    _preferences?.setString('settings.autoCopyFolder', dir.path);
+    notifyListeners();
+  }
+
+  Future<String?> saveSettingsBackupFile({String? folderPath}) async {
+    try {
+      final custom = (folderPath ?? _settings.autoCopyFolder)?.trim();
+      final dir = (custom != null && custom.isNotEmpty)
+          ? Directory(custom)
+          : await getDesignatedSolariumFolder();
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final file = File('${dir.path}/solarium_settings_backup.json');
+      await file.writeAsString(exportSettingsJson(), flush: true);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> exportBackupToDesignatedFolder({
+    String? folderPath,
+    String? fileName,
+  }) async {
+    try {
+      final custom = (folderPath ?? _settings.autoCopyFolder)?.trim();
+      final dir = (custom != null && custom.isNotEmpty)
+          ? Directory(custom)
+          : await getDesignatedSolariumFolder();
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final now = DateTime.now();
+      final stamp =
+          '${now.year.toString().padLeft(4, '0')}-'
+          '${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}_'
+          '${now.hour.toString().padLeft(2, '0')}-'
+          '${now.minute.toString().padLeft(2, '0')}-'
+          '${now.second.toString().padLeft(2, '0')}';
+      final name = (fileName != null && fileName.trim().isNotEmpty)
+          ? (fileName.trim().endsWith('.json')
+                ? fileName.trim()
+                : '${fileName.trim()}.json')
+          : 'solarium_gallery_backup_$stamp.json';
+      final jsonPayload = exportSettingsJson();
+      final exportFile = File('${dir.path}/$name');
+      await exportFile.writeAsString(jsonPayload, flush: true);
+      final latestFile = File('${dir.path}/solarium_settings_backup.json');
+      if (latestFile.path != exportFile.path) {
+        await latestFile.writeAsString(jsonPayload, flush: true);
+      }
+      return exportFile.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<File>> listJsonBackupsInDesignatedFolder({
+    String? folderPath,
+  }) async {
+    try {
+      final custom = (folderPath ?? _settings.autoCopyFolder)?.trim();
+      final dir = (custom != null && custom.isNotEmpty)
+          ? Directory(custom)
+          : await getDesignatedSolariumFolder();
+      if (!await dir.exists()) return const [];
+      final files = <File>[];
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File && entity.path.toLowerCase().endsWith('.json')) {
+          files.add(entity);
+        }
+      }
+      files.sort((a, b) {
+        final am = a.statSync().modified;
+        final bm = b.statSync().modified;
+        return bm.compareTo(am);
+      });
+      return files;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<bool> importBackupFromFile(File file) async {
+    try {
+      if (!await file.exists()) return false;
+      final contents = await file.readAsString();
+      return await importSettingsJson(contents);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> restoreFromSavedBackupFile() async {
+    try {
+      final custom = _settings.autoCopyFolder?.trim();
+      final dir = (custom != null && custom.isNotEmpty)
+          ? Directory(custom)
+          : await getDesignatedSolariumFolder();
+      final file = File('${dir.path}/solarium_settings_backup.json');
+      if (!await file.exists()) {
+        final backups = await listJsonBackupsInDesignatedFolder();
+        if (backups.isEmpty) return false;
+        return await importBackupFromFile(backups.first);
+      }
+      return await importBackupFromFile(file);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> importSettingsJson(String rawJson) async {
+    try {
+      final decoded = jsonDecode(rawJson.trim());
+      if (decoded is! Map<String, dynamic>) return false;
+      final map = decoded;
+
+      AppThemeOption theme = _settings.themeOption;
+      final themeName = map['theme'] as String?;
+      if (themeName != null) {
+        theme = AppThemeOption.values.firstWhere(
+          (e) => e.name == themeName,
+          orElse: () => theme,
+        );
+      }
+
+      Color accent = _settings.accentColor;
+      final accentHex = map['accent'] as String?;
+      if (accentHex != null && accentHex.startsWith('#')) {
+        final hex = accentHex.substring(1);
+        final parsed = int.tryParse(
+          hex.length == 6 ? 'FF$hex' : hex,
+          radix: 16,
+        );
+        if (parsed != null) accent = Color(parsed);
+      }
+
+      SlideshowTransition transition = _settings.slideshowTransition;
+      final transitionName = map['slideshowTransition'] as String?;
+      if (transitionName != null) {
+        transition = SlideshowTransition.values.firstWhere(
+          (e) => e.name == transitionName,
+          orElse: () => transition,
+        );
+      }
+
+      TrashAutoDeleteOption trashAutoDelete = _settings.trashAutoDelete;
+      final trashName = map['trashAutoDelete'] as String?;
+      if (trashName != null) {
+        trashAutoDelete = TrashAutoDeleteOption.values.firstWhere(
+          (e) => e.name == trashName,
+          orElse: () => trashAutoDelete,
+        );
+      }
+
+      _settings = _settings.copyWith(
+        themeOption: theme,
+        accentColor: accent,
+        amoledPitchBlack: map['amoledPitchBlack'] as bool?,
+        materialYouDynamic: map['materialYouDynamic'] as bool?,
+        appFont: map['appFont'] as String?,
+        customFontName: map['customFontName'] as String?,
+        rememberScrollPosition: map['rememberScrollPosition'] as bool?,
+        showHiddenItems: map['showHiddenItems'] as bool?,
+        gridColumns: (map['gridColumns'] as num?)?.toInt().clamp(1, 32),
+        showMediaBadges: map['showMediaBadges'] as bool?,
+        carouselEnabled: map['carouselEnabled'] as bool?,
+        omnidirectionalSelection: map['omnidirectionalSelection'] as bool?,
+        deleteInstantly: map['deleteInstantly'] as bool?,
+        startVideosMuted: map['startVideosMuted'] as bool?,
+        albumMosaicMode: map['albumMosaicMode'] as bool?,
+        videoSkipSeconds: (map['videoSkipSeconds'] as num?)?.toInt().clamp(
+          1,
+          10,
+        ),
+        slideshowIntervalSeconds: (map['slideshowIntervalSeconds'] as num?)
+            ?.toInt(),
+        slideshowShuffle: map['slideshowShuffle'] as bool?,
+        slideshowFade: map['slideshowFade'] as bool?,
+        slideshowTransition: transition,
+        slideshowLoop: map['slideshowLoop'] as bool?,
+        appLanguage: map['language'] as String?,
+        autoPlayVideos: map['autoPlayVideos'] as bool?,
+        trashAutoDelete: trashAutoDelete,
+      );
+
+      final pinnedTitles = (map['pinnedAlbums'] as List?)
+          ?.map((e) => e.toString())
+          .toSet();
+      if (pinnedTitles != null) {
+        for (var i = 0; i < _albums.length; i++) {
+          final album = _albums[i];
+          final shouldPin = pinnedTitles.contains(album.title);
+          if (album.isPinned != shouldPin) {
+            _albums[i] = album.copyWith(isPinned: shouldPin);
+          }
+        }
+        _persistPinnedAlbums();
+      }
+
+      final orderIds = (map['albumOrder'] as List?)
+          ?.map((e) => e.toString())
+          .toList();
+      if (orderIds != null && orderIds.isNotEmpty) {
+        _customAlbumOrderIds = orderIds;
+        _albumSortMode = AlbumSortMode.custom;
+        final ordered = _applyPersistedAlbumOrder(
+          List<AlbumItem>.from(_albums),
+          const {},
+        );
+        _albums
+          ..clear()
+          ..addAll(ordered);
+      }
+
+      final lockedCovers = map['lockedAlbumCovers'];
+      if (lockedCovers is Map) {
+        for (final entry in lockedCovers.entries) {
+          final albumId = entry.key.toString();
+          final value = entry.value;
+          if (value is! Map) continue;
+          final coverId = value['customCoverAssetId']?.toString();
+          if (coverId == null || coverId.isEmpty) continue;
+          final overridePath = value['coverOverridePath']?.toString();
+          final validPath =
+              overridePath != null &&
+                  overridePath.isNotEmpty &&
+                  File(overridePath).existsSync()
+              ? overridePath
+              : null;
+          await _preferences?.setString('cover.$albumId', coverId);
+          await _preferences?.setBool('cover.lock.$albumId', true);
+          if (validPath != null) {
+            await _preferences?.setString('cover.path.$albumId', validPath);
+          }
+          final idx = _albums.indexWhere((a) => a.id == albumId);
+          if (idx != -1) {
+            _albums[idx] = _albums[idx].copyWith(
+              isCustomCoverLocked: true,
+              customCoverAssetId: coverId,
+              coverOverridePath: validPath,
+              cachedCoverPath: validPath ?? _albums[idx].cachedCoverPath,
+            );
+          }
+        }
+      }
+
+      _persistAlbumArrangement();
+      _persistAlbumSnapshot();
+      notifyListeners();
+      unawaited(_hydrateAndVerifyLockedCovers());
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> clearCache() async {
@@ -2609,7 +4902,10 @@ class GalleryController extends ChangeNotifier {
       'showMediaBadges': _settings.showMediaBadges,
       'carouselEnabled': _settings.carouselEnabled,
       'omnidirectionalSelection': _settings.omnidirectionalSelection,
+      'deleteInstantly': _settings.deleteInstantly,
       'startVideosMuted': _settings.startVideosMuted,
+      'albumMosaicMode': _settings.albumMosaicMode,
+      'videoSkipSeconds': _settings.videoSkipSeconds,
       'slideshowIntervalSeconds': _settings.slideshowIntervalSeconds,
       'slideshowShuffle': _settings.slideshowShuffle,
       'slideshowFade': _settings.slideshowFade,
@@ -2623,6 +4919,15 @@ class GalleryController extends ChangeNotifier {
           .map((a) => a.title)
           .toList(),
       'albumOrder': _albums.map((a) => a.id).toList(),
+      'lockedAlbumCovers': {
+        for (final a in _albums)
+          if (a.isCustomCoverLocked && a.customCoverAssetId != null)
+            a.id: {
+              'customCoverAssetId': a.customCoverAssetId,
+              if (a.coverOverridePath != null)
+                'coverOverridePath': a.coverOverridePath,
+            },
+      },
     };
     return const JsonEncoder.withIndent('  ').convert(payload);
   }
@@ -2641,6 +4946,18 @@ class GalleryController extends ChangeNotifier {
   Future<void> _readPersistedState() async {
     _preferences = await SharedPreferences.getInstance();
     final prefs = _preferences!;
+    _viewerShortcuts =
+        (prefs.getStringList('settings.viewerShortcuts') ?? const <String>[])
+            .take(maxViewerShortcuts)
+            .toList();
+    _videoButtonOrder = _sanitizeOrder(
+      prefs.getStringList('settings.videoButtonOrder'),
+      defaultVideoButtonOrder,
+    );
+    _videoUtilityOrder = _sanitizeOrder(
+      prefs.getStringList('settings.videoUtilityOrder'),
+      defaultVideoUtilityOrder,
+    );
     await _restoreDiskAlbumSnapshot();
     final savedSortMode = prefs.getString('albums.sortMode');
     _albumSortMode = AlbumSortMode.values.firstWhere(
@@ -2654,7 +4971,98 @@ class GalleryController extends ChangeNotifier {
         (prefs.getStringList('albums.customOrderPaths') ?? <String>[])
             .map(_normalizeAlbumPath)
             .toList();
+    final rawTitles = prefs.getString('albums.customTitles');
+    if (rawTitles != null && rawTitles.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawTitles);
+        if (decoded is Map) {
+          _customAlbumTitles
+            ..clear()
+            ..addAll(
+              decoded.map(
+                (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
+              ),
+            );
+        }
+      } catch (_) {}
+    }
+    final rawMediaTitles = prefs.getString('media.customTitles');
+    if (rawMediaTitles != null && rawMediaTitles.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawMediaTitles);
+        if (decoded is Map) {
+          _customMediaTitles
+            ..clear()
+            ..addAll(
+              decoded.map(
+                (k, v) => MapEntry(k.toString(), v?.toString() ?? ''),
+              ),
+            );
+        }
+      } catch (_) {}
+    }
+    if (_mediaService is PhotoManagerMediaService &&
+        _customMediaTitles.isNotEmpty) {
+      // Real file names are authoritative; old overrides could show names that
+      // never reached the file.
+      _customMediaTitles.clear();
+      prefs.remove('media.customTitles');
+    }
+    final rawAlbumAliases = prefs.getString('albums.titleAliases');
+    if (rawAlbumAliases != null && rawAlbumAliases.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAlbumAliases);
+        if (decoded is Map) {
+          _albumTitleAliases.clear();
+          for (final entry in decoded.entries) {
+            if (entry.value is List) {
+              _recordAlbumAliases(
+                entry.key.toString(),
+                (entry.value as List).map((e) => e?.toString()),
+                persist: false,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    final rawMediaAliases = prefs.getString('media.titleAliases');
+    if (rawMediaAliases != null && rawMediaAliases.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawMediaAliases);
+        if (decoded is Map) {
+          _mediaTitleAliases.clear();
+          for (final entry in decoded.entries) {
+            if (entry.value is List) {
+              _recordMediaAliases(
+                entry.key.toString(),
+                (entry.value as List).map((e) => e?.toString()),
+                persist: false,
+              );
+            }
+          }
+        }
+      } catch (_) {}
+    }
     _restoreAlbumSnapshot(prefs.getString('albums.snapshot'));
+    _restoreUserCreatedFolders(prefs.getString('albums.userCreatedFolders'));
+    for (var i = 0; i < _albums.length; i++) {
+      final a = _albums[i];
+      final lockState = _readLockedCoverForId(a.id, fallback: a);
+      if (lockState.isLocked) {
+        _albums[i] = a.copyWith(
+          isCustomCoverLocked: true,
+          customCoverAssetId: lockState.coverId ?? a.customCoverAssetId,
+          coverOverridePath: lockState.overridePath ?? a.coverOverridePath,
+          cachedCoverPath: lockState.overridePath ?? a.cachedCoverPath,
+        );
+      }
+    }
+    if (_userCreatedFolders.isNotEmpty) {
+      final pinnedIds =
+          prefs.getStringList('albums.pinnedIds')?.toSet() ?? const <String>{};
+      _mergeUserCreatedFolders(_albums, pinnedIds);
+    }
     if (_albumSortMode == AlbumSortMode.custom && _albums.isNotEmpty) {
       final ordered = _applyPersistedAlbumOrder(_albums, const {});
       _albums
@@ -2705,6 +5113,28 @@ class GalleryController extends ChangeNotifier {
           _normalizeAlbumPath,
         ),
       );
+    _excludedFolderMeta.clear();
+    final rawExclMeta = prefs.getString('excludedFolderMeta');
+    if (rawExclMeta != null && rawExclMeta.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawExclMeta);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final v = entry.value;
+            if (v is Map) {
+              final norm = _normalizeAlbumPath(entry.key.toString());
+              if (norm.isNotEmpty) {
+                _excludedFolderMeta[norm] = (
+                  name: (v['name'] ?? '').toString(),
+                  path: (v['path'] ?? '').toString(),
+                  mediaCount: (v['mediaCount'] as num?)?.toInt() ?? 0,
+                );
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
     _persistedExploreIds =
         prefs.getStringList('explore.snapshot.ids') ?? <String>[];
     _importedFonts
@@ -2723,10 +5153,24 @@ class GalleryController extends ChangeNotifier {
             })
             .where((entry) => entry.isNotEmpty),
       );
+    final savedGreyInt = prefs.getInt('settings.surfaceGreyColor');
+    final savedLang = prefs.getString('settings.appLanguage');
+    _customLanguageName = prefs.getString('settings.customLanguageName');
+    final savedCustomLangRaw = prefs.getString(
+      'settings.customLanguageStrings',
+    );
+    if (savedCustomLangRaw != null && savedCustomLangRaw.isNotEmpty) {
+      _customLanguageOverrides = SolariumStrings.parseLanguageJson(
+        savedCustomLangRaw,
+      );
+    }
     _settings = _settings.copyWith(
+      surfaceGreyColor: savedGreyInt != null ? Color(savedGreyInt) : null,
+      appLanguage: savedLang,
       rememberScrollPosition:
           prefs.getBool('settings.rememberScrollPosition') ?? true,
       showHiddenItems: prefs.getBool('settings.showHiddenItems') ?? false,
+      gridColumns: (prefs.getInt('settings.gridColumns') ?? 9).clamp(1, 32),
       accentColor: prefs.getInt('settings.accentColor') == null
           ? null
           : Color(prefs.getInt('settings.accentColor')!),
@@ -2752,12 +5196,24 @@ class GalleryController extends ChangeNotifier {
       ),
       omnidirectionalSelection:
           prefs.getBool('settings.omnidirectionalSelection') ?? false,
+      deleteInstantly: prefs.getBool('settings.deleteInstantly') ?? true,
       gestureZoneWidth: prefs.getDouble('settings.gestureZoneWidth') ?? 0.25,
       gestureZoneHeight: prefs.getDouble('settings.gestureZoneHeight') ?? 0.90,
       vaultProtectionEnabled:
           prefs.getBool('settings.vaultProtectionEnabled') ?? false,
       vaultPin: prefs.getString('settings.vaultPin'),
+      autoCopyEnabled: prefs.getBool('settings.autoCopyEnabled') ?? false,
+      autoCopyFolder: prefs.getString('settings.autoCopyFolder'),
+      videoSkipSeconds: (prefs.getInt('settings.videoSkipSeconds') ?? 10).clamp(
+        1,
+        10,
+      ),
+      albumMosaicMode: prefs.getBool('settings.albumMosaicMode') ?? true,
       navigationOrder: navigationOrder,
+    );
+    SolariumStrings.setActive(
+      _settings.appLanguage,
+      customOverrides: _customLanguageOverrides,
     );
     final savedActiveTab = prefs.getString('settings.activeTab');
     _activeTab = MainNavTab.values.firstWhere(
@@ -2797,6 +5253,172 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
+  void _registerUserCreatedFolder(AlbumItem folder) {
+    final lower = folder.title.toLowerCase();
+    final existingAlbum = _albums.any(
+      (a) => a.id == folder.id || a.title.toLowerCase() == lower,
+    );
+    if (!existingAlbum) {
+      _albums.insert(0, folder);
+    }
+    _userCreatedFolders.removeWhere(
+      (f) => f.id == folder.id || f.title.toLowerCase() == lower,
+    );
+    _userCreatedFolders.insert(0, folder);
+    _persistUserCreatedFolders();
+    _persistAlbumArrangement();
+    _persistAlbumSnapshot();
+    notifyListeners();
+  }
+
+  void _mergeUserCreatedFolders(List<AlbumItem> target, Set<String> pinnedIds) {
+    if (_userCreatedFolders.isEmpty) return;
+    var pruned = false;
+    final remaining = <AlbumItem>[];
+    for (final folder in _userCreatedFolders) {
+      final lower = folder.title.toLowerCase();
+      final realIdx = target.indexWhere(
+        (a) =>
+            a.id != folder.id &&
+            !a.id.startsWith('folder:') &&
+            !a.id.startsWith('custom_') &&
+            a.title.toLowerCase() == lower,
+      );
+      if (realIdx != -1 && folder.id.startsWith('folder:')) {
+        final realAlbum = target[realIdx];
+        final folderLock = _readLockedCoverForId(folder.id, fallback: folder);
+        if (folderLock.isLocked && !realAlbum.isCustomCoverLocked) {
+          if (folderLock.coverId != null) {
+            _preferences?.setString(
+              'cover.${realAlbum.id}',
+              folderLock.coverId!,
+            );
+          }
+          _preferences?.setBool('cover.lock.${realAlbum.id}', true);
+          if (folderLock.overridePath != null) {
+            _preferences?.setString(
+              'cover.path.${realAlbum.id}',
+              folderLock.overridePath!,
+            );
+          }
+          target[realIdx] = realAlbum.copyWith(
+            isCustomCoverLocked: true,
+            customCoverAssetId: folderLock.coverId,
+            coverOverridePath: folderLock.overridePath,
+            cachedCoverPath:
+                folderLock.overridePath ?? realAlbum.cachedCoverPath,
+            customCover: folder.customCover,
+            coverAsset: folder.coverAsset,
+          );
+        }
+        pruned = true;
+        continue;
+      }
+      remaining.add(folder);
+      final alreadyPresent = target.any(
+        (a) => a.id == folder.id || a.title.toLowerCase() == lower,
+      );
+      if (!alreadyPresent) {
+        final folderLock = _readLockedCoverForId(folder.id, fallback: folder);
+        target.insert(
+          0,
+          folder.copyWith(
+            isPinned: pinnedIds.contains(folder.id),
+            isHidden: _hiddenAlbumIds.contains(folder.id),
+            isExcluded: _excludedAlbumIds.contains(folder.id),
+            isCustomCoverLocked: folderLock.isLocked,
+            customCoverAssetId: folderLock.coverId,
+            coverOverridePath: folderLock.overridePath,
+            cachedCoverPath: folderLock.overridePath ?? folder.cachedCoverPath,
+          ),
+        );
+      }
+    }
+    if (pruned) {
+      _userCreatedFolders
+        ..clear()
+        ..addAll(remaining);
+      _persistUserCreatedFolders();
+    }
+  }
+
+  void _persistUserCreatedFolders() {
+    final prefs = _preferences;
+    if (prefs == null) return;
+    final encoded = jsonEncode([
+      for (final folder in _userCreatedFolders)
+        {
+          'id': folder.id,
+          'title': folder.title,
+          'displaySize': folder.displaySize,
+          'dateRange': folder.dateRange,
+          'latestDate': folder.latestDate,
+          'coverStyle': folder.coverStyle,
+          'coverPalette': [for (final c in folder.coverPalette) c.toARGB32()],
+          'hasPhotos': folder.hasPhotos,
+          'hasVideos': folder.hasVideos,
+          'isVideoAlbum': folder.isVideoAlbum,
+          if (folder.customCoverAssetId != null)
+            'customCoverAssetId': folder.customCoverAssetId,
+          if (folder.coverOverridePath != null)
+            'coverOverridePath': folder.coverOverridePath,
+          if (folder.isCustomCoverLocked) 'isCustomCoverLocked': true,
+        },
+    ]);
+    unawaited(prefs.setString('albums.userCreatedFolders', encoded));
+  }
+
+  void _restoreUserCreatedFolders(String? raw) {
+    _userCreatedFolders.clear();
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        final id = (entry['id'] ?? '').toString();
+        final title = (entry['title'] ?? '').toString();
+        if (id.isEmpty || title.isEmpty) continue;
+        final paletteRaw = entry['coverPalette'];
+        final palette = <Color>[
+          if (paletteRaw is List)
+            for (final v in paletteRaw)
+              if (v is int) Color(v),
+        ];
+        final customCoverId = entry['customCoverAssetId'] as String?;
+        final overridePath = entry['coverOverridePath'] as String?;
+        final locked =
+            (entry['isCustomCoverLocked'] as bool?) ??
+            ((customCoverId?.isNotEmpty ?? false) ||
+                (overridePath?.isNotEmpty ?? false));
+        _userCreatedFolders.add(
+          AlbumItem(
+            id: id,
+            title: title,
+            displayItemCount: 0,
+            displaySize: (entry['displaySize'] ?? '0 MB').toString(),
+            sizeBytesMb: 0,
+            dateRange: (entry['dateRange'] ?? '').toString(),
+            latestDate: (entry['latestDate'] ?? 'Just created').toString(),
+            coverStyle: (entry['coverStyle'] as int?) ?? 0,
+            coverPalette: palette.isNotEmpty
+                ? palette
+                : const [Color(0xFF4C8DFF), Color(0xFF1E1E28)],
+            items: const [],
+            hasPhotos: (entry['hasPhotos'] as bool?) ?? true,
+            hasVideos: (entry['hasVideos'] as bool?) ?? false,
+            isVideoAlbum: (entry['isVideoAlbum'] as bool?) ?? false,
+            customCoverAssetId: customCoverId,
+            coverOverridePath: overridePath,
+            cachedCoverPath: overridePath,
+            isCustomCoverLocked: locked,
+            hasLoadedAllItems: true,
+          ),
+        );
+      }
+    } catch (_) {}
+  }
+
   void _persistAlbumSnapshot() {
     final snapshot = _albums
         .where((album) => !album.isGroup)
@@ -2820,7 +5442,12 @@ class GalleryController extends ChangeNotifier {
             'hasVideos': album.hasVideos,
             'isVideoAlbum': album.isVideoAlbum,
             'isPinned': album.isPinned,
+            'relativePath': album.relativePath,
             'customCoverAssetId': album.customCoverAssetId,
+            'coverOverridePath': album.coverOverridePath,
+            'resolvedCoverFilePath':
+                album.coverOverridePath ?? album.cachedCoverPath,
+            'isCustomCoverLocked': album.isCustomCoverLocked,
           },
         )
         .toList();
@@ -2831,20 +5458,30 @@ class GalleryController extends ChangeNotifier {
             .then((_) {}),
       );
     }
-    unawaited(_writeDiskAlbumSnapshot(snapshot));
+    final epoch = ++_snapshotWriteEpoch;
+    unawaited(_writeDiskAlbumSnapshot(snapshot, epoch));
   }
 
   Future<void> _writeDiskAlbumSnapshot(
     List<Map<String, Object?>> snapshot,
+    int epoch,
   ) async {
     try {
       final support = await getApplicationSupportDirectory();
+      if (_snapshotWriteEpoch != epoch) return;
       final directory = Directory('${support.path}/startup_covers');
       await directory.create(recursive: true);
       final enriched = <Map<String, Object?>>[];
       for (final album in _albums.where((album) => !album.isGroup)) {
-        final cover = album.customCoverAssetId != null
-            ? (album.customCover?.assetEntity ?? album.coverAsset)
+        if (_snapshotWriteEpoch != epoch) return;
+        final targetCoverId = album.customCoverAssetId;
+        final isLocked = album.isCustomCoverLocked;
+        final cover = isLocked
+            ? (album.customCover?.assetEntity ??
+                  (targetCoverId != null
+                      ? _lockedCoverAssets[targetCoverId]
+                      : null) ??
+                  album.coverAsset)
             : album.coverAsset ??
                   album.items
                       .cast<MediaItem?>()
@@ -2853,22 +5490,42 @@ class GalleryController extends ChangeNotifier {
                         orElse: () => null,
                       )
                       ?.assetEntity;
-        String? coverPath = album.cachedCoverPath;
+        String? coverPath =
+            (isLocked ? album.coverOverridePath : null) ??
+            album.cachedCoverPath;
         if (cover != null &&
             (coverPath == null || !File(coverPath).existsSync())) {
           final bytes = await cover.thumbnailDataWithSize(
-            const ThumbnailSize.square(200),
-            quality: 82,
+            const ThumbnailSize.square(360),
+            quality: 88,
           );
+          if (_snapshotWriteEpoch != epoch) return;
           if (bytes != null) {
-            coverPath = '${directory.path}/${album.id}.jpg';
-            await File(coverPath).writeAsBytes(bytes, flush: true);
+            if (isLocked) {
+              final customDir = Directory('${support.path}/custom_covers');
+              await customDir.create(recursive: true);
+              final safeAlbumKey = _safeCoverFileKey(album.id);
+              final safeCoverKey = _safeCoverFileKey(targetCoverId ?? 'locked');
+              coverPath =
+                  '${customDir.path}/${safeAlbumKey}_${safeCoverKey}_$epoch.jpg';
+              await File(coverPath).writeAsBytes(bytes, flush: true);
+              await _preferences?.setString(
+                'cover.path.${album.id}',
+                coverPath,
+              );
+            } else {
+              coverPath = '${directory.path}/${album.id}.jpg';
+              await File(coverPath).writeAsBytes(bytes, flush: true);
+            }
           }
         }
         final albumIndex = _albums.indexWhere((item) => item.id == album.id);
         if (albumIndex != -1 &&
+            _albums[albumIndex].customCoverAssetId == targetCoverId &&
+            coverPath != null &&
             coverPath != _albums[albumIndex].cachedCoverPath) {
           _albums[albumIndex] = _albums[albumIndex].copyWith(
+            coverOverridePath: isLocked ? coverPath : null,
             cachedCoverPath: coverPath,
           );
         }
@@ -2879,7 +5536,11 @@ class GalleryController extends ChangeNotifier {
         enriched.add({
           ...base,
           'customCoverAssetId': album.customCoverAssetId,
-          'resolvedCoverFilePath': coverPath,
+          'coverOverridePath': isLocked
+              ? (album.coverOverridePath ?? coverPath)
+              : album.coverOverridePath,
+          'isCustomCoverLocked': isLocked,
+          'resolvedCoverFilePath': coverPath ?? album.coverOverridePath,
         });
       }
       await File('${support.path}/albums_cache.json')
@@ -2925,6 +5586,18 @@ class GalleryController extends ChangeNotifier {
             hasVideos: entry['hasVideos'] as bool? ?? false,
             isVideoAlbum: entry['isVideoAlbum'] as bool? ?? false,
             isPinned: entry['isPinned'] as bool? ?? false,
+            relativePath: entry['relativePath'] as String?,
+            cachedCoverPath:
+                entry['resolvedCoverFilePath'] as String? ??
+                entry['coverOverridePath'] as String?,
+            coverOverridePath: entry['coverOverridePath'] as String?,
+            customCoverAssetId: entry['customCoverAssetId'] as String?,
+            isCustomCoverLocked:
+                entry['isCustomCoverLocked'] as bool? ??
+                (((entry['customCoverAssetId'] as String?)?.isNotEmpty ??
+                        false) ||
+                    ((entry['coverOverridePath'] as String?)?.isNotEmpty ??
+                        false)),
           ),
         );
       }
@@ -2946,25 +5619,18 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> _loadPersistedCustomFont() async {
-    final path = _settings.customFontPath;
-    if (path == null) return;
-    if (!await File(path).exists()) {
-      _settings = _settings.copyWith(
-        appFont: 'System Default',
-        clearCustomFont: true,
-      );
-      await _preferences?.remove('settings.appFont');
-      await _preferences?.remove('settings.customFontName');
-      await _preferences?.remove('settings.customFontPath');
-      return;
+    for (final entry in _importedFonts) {
+      final name = entry['name'];
+      final path = entry['path'];
+      if (name != null && path != null) {
+        await _ensureCustomFontLoaded(name, path);
+      }
     }
-    try {
-      final bytes = await File(path).readAsBytes();
-      final data = ByteData.sublistView(Uint8List.fromList(bytes));
-      await (FontLoader(
-        _uploadedFontFamily,
-      )..addFont(Future.value(data))).load();
-    } catch (_) {
+    final path = _settings.customFontPath;
+    final name = _settings.customFontName;
+    if (path == null || name == null) return;
+    final ok = await _ensureCustomFontLoaded(name, path);
+    if (!ok) {
       _settings = _settings.copyWith(
         appFont: 'System Default',
         clearCustomFont: true,
@@ -2975,8 +5641,48 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
+  void _onDeviceMediaChanged(MethodCall call) {
+    final suppressUntil = _suppressMediaRefreshUntil;
+    if (suppressUntil != null && DateTime.now().isBefore(suppressUntil)) {
+      return;
+    }
+    _mediaChangeDebounce?.cancel();
+    _mediaChangeDebounce = Timer(const Duration(milliseconds: 450), () {
+      unawaited(refreshMediaIfPermitted());
+    });
+  }
+
+  void _ensureMediaChangeObserver() {
+    if (_mediaObserverStarted) return;
+    _mediaObserverStarted = true;
+    try {
+      PhotoManager.addChangeCallback(_onDeviceMediaChanged);
+      PhotoManager.startChangeNotify();
+    } catch (_) {}
+  }
+
+  Future<void> refreshMediaIfPermitted() async {
+    if (_isRefreshingMedia || !_permissions.hasMediaAccess) return;
+    _isRefreshingMedia = true;
+    try {
+      await _fetchAlbumsInternal();
+    } catch (_) {
+    } finally {
+      _isRefreshingMedia = false;
+    }
+  }
+
   @override
   void dispose() {
+    _isDisposed = true;
+    _mediaChangeDebounce?.cancel();
+    _preloadNotifyTimer?.cancel();
+    if (_mediaObserverStarted) {
+      try {
+        PhotoManager.removeChangeCallback(_onDeviceMediaChanged);
+        PhotoManager.stopChangeNotify();
+      } catch (_) {}
+    }
     _mediaSessionChannel.setMethodCallHandler(null);
     _mediaSessionSyncTimer?.cancel();
     unawaited(_activeVideoController?.dispose());

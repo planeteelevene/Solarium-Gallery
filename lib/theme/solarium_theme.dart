@@ -68,51 +68,60 @@ class SolariumPalette {
       AppThemeOption.system => platformBrightness == Brightness.dark,
     };
 
-    final Color accent = settings.materialYouDynamic
-        ? Color.lerp(settings.accentColor, const Color(0xFF9E86FF), 0.35)!
-        : settings.accentColor;
+    final Color accent = settings.accentColor;
 
     final hsl = HSLColor.fromColor(accent);
     final Color deepPill = hsl
         .withLightness(isDark ? 0.36 : 0.45)
-        .withSaturation(0.48)
         .toColor();
     final Color iconBox = hsl
         .withLightness(isDark ? 0.18 : 0.90)
-        .withSaturation(0.45)
         .toColor();
     final Color softText = hsl
         .withLightness(isDark ? 0.77 : 0.38)
-        .withSaturation(0.85)
         .toColor();
     final Color sliderActive = hsl
         .withLightness(isDark ? 0.80 : 0.56)
-        .withSaturation(0.85)
         .toColor();
     final Color sliderInactive = hsl
         .withLightness(isDark ? 0.24 : 0.86)
-        .withSaturation(0.35)
         .toColor();
 
+    final Color? customGrey = settings.surfaceGreyColor;
     if (isDark) {
       final bg = settings.amoledPitchBlack
           ? const Color(0xFF000000)
           : SolariumColors.bgPrimary;
+      final baseCard = customGrey ?? SolariumColors.cardSurface;
       final card = settings.amoledPitchBlack
-          ? const Color(0xFF080809)
-          : SolariumColors.cardSurface;
+          ? (customGrey != null
+                ? Color.lerp(const Color(0xFF080809), customGrey, 0.35)!
+                : const Color(0xFF080809))
+          : baseCard;
+      final elevated = customGrey != null
+          ? Color.lerp(card, Colors.white, 0.08)!
+          : (settings.amoledPitchBlack
+                ? const Color(0xFF111113)
+                : SolariumColors.surfaceElevated);
+      final pill = customGrey != null
+          ? Color.lerp(card, Colors.black, 0.22)!
+          : (settings.amoledPitchBlack
+                ? const Color(0xFF0F0F11)
+                : SolariumColors.pillSurface);
+      final divider = customGrey != null
+          ? Color.lerp(card, Colors.white, 0.10)!
+          : SolariumColors.divider;
+      final border = customGrey != null
+          ? Color.lerp(card, Colors.white, 0.16)!
+          : SolariumColors.pillBorder;
       return SolariumPalette(
         isDark: true,
         background: bg,
         card: card,
-        elevated: settings.amoledPitchBlack
-            ? const Color(0xFF111113)
-            : SolariumColors.surfaceElevated,
-        pill: settings.amoledPitchBlack
-            ? const Color(0xFF0F0F11)
-            : SolariumColors.pillSurface,
-        divider: SolariumColors.divider,
-        border: SolariumColors.pillBorder,
+        elevated: elevated,
+        pill: pill,
+        divider: divider,
+        border: border,
         accent: accent,
         accentPill: deepPill,
         accentPillText: Colors.white,
@@ -125,12 +134,24 @@ class SolariumPalette {
       );
     }
 
+    final lightBg = customGrey != null
+        ? Color.lerp(const Color(0xFFF6F4FC), customGrey, 0.14)!
+        : const Color(0xFFF6F4FC);
+    final lightCard = customGrey != null
+        ? Color.lerp(const Color(0xFFFFFFFF), customGrey, 0.12)!
+        : const Color(0xFFFFFFFF);
+    final lightElevated = customGrey != null
+        ? Color.lerp(const Color(0xFFECE8F6), customGrey, 0.22)!
+        : const Color(0xFFECE8F6);
+    final lightPill = customGrey != null
+        ? Color.lerp(const Color(0xFFEBE7F5), customGrey, 0.20)!
+        : const Color(0xFFEBE7F5);
     return SolariumPalette(
       isDark: false,
-      background: const Color(0xFFF6F4FC),
-      card: const Color(0xFFFFFFFF),
-      elevated: const Color(0xFFECE8F6),
-      pill: const Color(0xFFEBE7F5),
+      background: lightBg,
+      card: lightCard,
+      elevated: lightElevated,
+      pill: lightPill,
       divider: const Color(0xFFE3DDF0),
       border: const Color(0xFFD6CEE9),
       accent: accent,
@@ -146,10 +167,17 @@ class SolariumPalette {
   }
 }
 
+extension SolariumMenuSurface on SolariumPalette {
+  Color get menuSurface => isDark ? const Color(0xFF1B1B1E) : card;
+}
+
 class SolariumTheme {
   static String? fontFamilyFor(String appFont) {
+    if (appFont.startsWith('Custom:')) {
+      final name = appFont.substring('Custom:'.length).trim();
+      return name.isEmpty ? 'SolariumUploadedFont' : 'SolariumCustom_$name';
+    }
     return switch (appFont) {
-      final value when value.startsWith('Custom:') => 'SolariumUploadedFont',
       'Monospace' => 'monospace',
       'System Default' => null,
       _ => null,
@@ -186,39 +214,40 @@ class SolariumTheme {
       surface: palette.background,
       primary: palette.accent,
     );
-    final scheme = palette.isDark
+    final scheme = (palette.isDark && settings.amoledPitchBlack)
         ? generatedScheme.copyWith(
             surface: palette.background,
-            surfaceDim: settings.amoledPitchBlack
-                ? Colors.black
-                : const Color(0xFF0B0B0D),
-            surfaceBright: settings.amoledPitchBlack
-                ? const Color(0xFF16161A)
-                : const Color(0xFF26262E),
-            surfaceContainerLowest: settings.amoledPitchBlack
-                ? Colors.black
-                : const Color(0xFF070709),
-            surfaceContainerLow: settings.amoledPitchBlack
-                ? const Color(0xFF050506)
-                : const Color(0xFF111114),
-            surfaceContainer: settings.amoledPitchBlack
-                ? const Color(0xFF080809)
-                : const Color(0xFF16161A),
-            surfaceContainerHigh: settings.amoledPitchBlack
-                ? const Color(0xFF0F0F11)
-                : const Color(0xFF1E1E24),
-            surfaceContainerHighest: settings.amoledPitchBlack
-                ? const Color(0xFF151518)
-                : const Color(0xFF26262E),
+            surfaceDim: Colors.black,
+            surfaceBright: const Color(0xFF16161A),
+            surfaceContainerLowest: Colors.black,
+            surfaceContainerLow: const Color(0xFF050506),
+            surfaceContainer: const Color(0xFF080809),
+            surfaceContainerHigh: const Color(0xFF0F0F11),
+            surfaceContainerHighest: const Color(0xFF151518),
             surfaceTint: Colors.transparent,
           )
-        : generatedScheme;
+        : generatedScheme.copyWith(
+            surface: palette.isDark
+                ? palette.background
+                : generatedScheme.surface,
+            surfaceTint: Colors.transparent,
+          );
+
+    final menuColor = palette.menuSurface;
+    final menuScheme = palette.isDark
+        ? scheme.copyWith(surfaceContainerHigh: menuColor)
+        : scheme;
 
     return base.copyWith(
+      popupMenuTheme: PopupMenuThemeData(
+        color: menuColor,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
       scaffoldBackgroundColor: palette.background,
       canvasColor: palette.background,
       cardColor: palette.card,
-      colorScheme: scheme,
+      colorScheme: menuScheme,
       cardTheme: CardThemeData(surfaceTintColor: Colors.transparent),
       appBarTheme: const AppBarTheme(surfaceTintColor: Colors.transparent),
       textTheme: appTextTheme,
@@ -227,6 +256,7 @@ class SolariumTheme {
         backgroundColor: palette.elevated,
         contentTextStyle: TextStyle(
           color: palette.textPrimary,
+          fontFamily: appFontFamily,
           fontWeight: FontWeight.w600,
         ),
         behavior: SnackBarBehavior.floating,
@@ -236,16 +266,19 @@ class SolariumTheme {
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: palette.card,
+        backgroundColor: menuColor,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: palette.card,
+        backgroundColor: menuColor,
         surfaceTintColor: Colors.transparent,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
+      ),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: palette.background,

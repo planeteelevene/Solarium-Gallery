@@ -1,3 +1,6 @@
+import 'package:flutter/foundation.dart';
+
+import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -14,6 +17,8 @@ abstract class DeviceMediaService {
   Future<PermissionState> requestPermission();
   Future<bool> requestNotificationPermission();
   Future<void> openAllFilesAccessSettings();
+  Future<bool> canManageMedia() async => false;
+  Future<void> requestManageMediaPermission() async {}
   Future<void> openSettings();
   Future<void> presentLimited();
   Future<List<AlbumItem>> fetchAlbums();
@@ -88,6 +93,7 @@ class PhotoManagerMediaService implements DeviceMediaService {
   @override
   Future<DevicePermissionSnapshot> checkCachedPermissions() async {
     bool fullStorage = false;
+    bool manageMedia = false;
     bool notifications = false;
     try {
       final map = await _channel.invokeMapMethod<String, bool>(
@@ -95,6 +101,7 @@ class PhotoManagerMediaService implements DeviceMediaService {
       );
       if (map != null) {
         fullStorage = map['fullStorageAccess'] ?? false;
+        manageMedia = map['manageMedia'] ?? false;
         notifications = map['notifications'] ?? false;
       }
     } catch (_) {
@@ -116,6 +123,7 @@ class PhotoManagerMediaService implements DeviceMediaService {
     return DevicePermissionSnapshot(
       mediaPermission: mediaState,
       fullStorageAccess: fullStorage,
+      manageMediaGranted: manageMedia,
       notificationsGranted: notifications,
       checkedAtStartup: true,
     );
@@ -146,6 +154,24 @@ class PhotoManagerMediaService implements DeviceMediaService {
   }
 
   @override
+  Future<bool> canManageMedia() async {
+    try {
+      return await _channel.invokeMethod<bool>('canManageMedia') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> requestManageMediaPermission() async {
+    try {
+      await _channel.invokeMethod<void>('requestManageMedia');
+    } catch (_) {
+      await openAllFilesAccessSettings();
+    }
+  }
+
+  @override
   Future<void> openAllFilesAccessSettings() async {
     try {
       await _channel.invokeMethod<void>('openAllFilesAccessSettings');
@@ -167,12 +193,21 @@ class PhotoManagerMediaService implements DeviceMediaService {
   @override
   Future<void> clearCache() async {
     DeviceThumbnailCache.clear();
+    try {
+      await _channel.invokeMethod<void>('clearThumbCacheDir');
+    } catch (_) {}
     await PhotoManager.clearFileCache();
   }
 
   @override
   Future<List<AlbumItem>> fetchAlbums() async {
     final filter = FilterOptionGroup(
+      imageOption: const FilterOption(
+        sizeConstraint: SizeConstraint(ignoreSize: true),
+      ),
+      videoOption: const FilterOption(
+        sizeConstraint: SizeConstraint(ignoreSize: true),
+      ),
       orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
     );
 
@@ -196,8 +231,12 @@ class PhotoManagerMediaService implements DeviceMediaService {
 
     final imagePaths = results[0];
     final videoPaths = results[1];
-    final imagePathIds = imagePaths.map((p) => p.id).toSet();
-    final videoPathIds = videoPaths.map((p) => p.id).toSet();
+    final imagePathById = <String, AssetPathEntity>{
+      for (final p in imagePaths) p.id: p,
+    };
+    final videoPathById = <String, AssetPathEntity>{
+      for (final p in videoPaths) p.id: p,
+    };
 
     final pathById = <String, AssetPathEntity>{};
     for (final p in results[2]) {
@@ -227,13 +266,22 @@ class PhotoManagerMediaService implements DeviceMediaService {
       final count = await path.assetCountAsync;
       if (count <= 0) return null;
 
+      final imagePath = imagePathById[path.id];
+      final videoPath = videoPathById[path.id];
+      final imageCount = imagePath != null
+          ? await imagePath.assetCountAsync
+          : 0;
+      final videoCount = videoPath != null
+          ? await videoPath.assetCountAsync
+          : 0;
+
       final firstPage = await path.getAssetListPaged(
         page: 0,
-        size: videoPathIds.contains(path.id) ? 24 : 1,
+        size: videoCount > 0 ? 24 : 1,
       );
       final coverAsset = firstPage.isEmpty
           ? null
-          : (videoPathIds.contains(path.id)
+          : (videoCount > 0 && imageCount == 0
                 ? firstPage.firstWhere(
                     (asset) => asset.type == AssetType.video,
                     orElse: () => firstPage.first,
@@ -286,11 +334,39 @@ class PhotoManagerMediaService implements DeviceMediaService {
       }
 
       final hasPhotos =
-          imagePathIds.contains(path.id) ||
-          (coverAsset?.type == AssetType.image);
+          imageCount > 0 ||
+          (imageCount == 0 &&
+              videoCount == 0 &&
+              coverAsset?.type == AssetType.image);
       final hasVideos =
-          videoPathIds.contains(path.id) ||
-          (coverAsset?.type == AssetType.video);
+          videoCount > 0 ||
+          (imageCount == 0 &&
+              videoCount == 0 &&
+              coverAsset?.type == AssetType.video);
+
+      AssetEntity? photoCoverAsset;
+      AssetEntity? videoCoverAsset;
+      if (hasPhotos && hasVideos) {
+        if (imagePath != null) {
+          final imgPage = await imagePath.getAssetListPaged(page: 0, size: 1);
+          if (imgPage.isNotEmpty) photoCoverAsset = imgPage.first;
+        }
+        if (videoPath != null) {
+          final vidPage = await videoPath.getAssetListPaged(page: 0, size: 1);
+          if (vidPage.isNotEmpty) videoCoverAsset = vidPage.first;
+        }
+      }
+
+      var relPath = (await path.relativePathAsync)?.trim();
+      if (relPath == null || relPath.isEmpty) {
+        relPath = coverAsset?.relativePath?.trim();
+      }
+      if ((relPath == null || relPath.isEmpty) && coverAsset != null) {
+        try {
+          final file = await coverAsset.file;
+          if (file != null) relPath = file.parent.path;
+        } catch (_) {}
+      }
 
       return AlbumItem(
         id: path.id,
@@ -310,7 +386,12 @@ class PhotoManagerMediaService implements DeviceMediaService {
         hasPhotos: hasPhotos,
         hasVideos: hasVideos,
         isVideoAlbum: hasVideos && !hasPhotos,
+        photoCount: imageCount > 0 ? imageCount : (hasPhotos ? count : 0),
+        videoCount: videoCount > 0 ? videoCount : (hasVideos ? count : 0),
+        photoCoverAsset: photoCoverAsset ?? (hasPhotos ? coverAsset : null),
+        videoCoverAsset: videoCoverAsset ?? (hasVideos ? coverAsset : null),
         pathEntity: path,
+        relativePath: (relPath == null || relPath.isEmpty) ? null : relPath,
         coverAsset: coverAsset,
         hasLoadedAllItems: false,
         nextPageToLoad: 0,
@@ -365,16 +446,35 @@ class PhotoManagerMediaService implements DeviceMediaService {
     }).toList();
   }
 
-  /// Attempts to rename the underlying file on device when full storage access
-  /// allows it; returns true if the disk rename succeeded or no disk file exists.
+  /// Renames the underlying file and updates MediaStore DISPLAY_NAME +
+  /// MediaScannerConnection (both old & new paths) so no stale ghost stays.
   Future<bool> renameAssetFile(MediaItem item, String newTitle) async {
     final entity = item.assetEntity;
     if (entity == null) return true;
+    String? existingPath;
     try {
       final file = await entity.file;
-      if (file == null || !await file.exists()) return true;
-      final parent = file.parent.path;
-      final targetPath = '$parent/$newTitle';
+      if (file != null && await file.exists()) {
+        existingPath = file.path;
+      }
+    } catch (_) {}
+
+    if (Platform.isAndroid) {
+      try {
+        final nativeOk = await _channel.invokeMethod<bool>('renameMediaFile', {
+          'id': entity.id,
+          'isVideo': entity.type == AssetType.video,
+          'oldPath': ?existingPath,
+          'newFileName': newTitle,
+        });
+        if (nativeOk == true) return true;
+      } catch (_) {}
+    }
+
+    if (existingPath == null) return false;
+    try {
+      final file = File(existingPath);
+      final targetPath = '${file.parent.path}/$newTitle';
       if (file.path == targetPath) return true;
       if (await File(targetPath).exists()) return false;
       await file.rename(targetPath);
@@ -433,34 +533,52 @@ class PhotoManagerMediaService implements DeviceMediaService {
   @override
   Future<void> deleteAssetsPermanently(List<MediaItem> items) async {
     final filePaths = <String>[];
+    final directItems = <Map<String, Object?>>[];
     final ids = <String>[];
     for (final m in items) {
       final entity = m.assetEntity;
       if (entity == null) continue;
       ids.add(entity.id);
+      String? filePath;
       try {
         final f = await entity.file;
         if (f != null) {
-          filePaths.add(f.path);
+          filePath = f.path;
+          filePaths.add(filePath);
         }
       } catch (_) {}
-    }
-
-    if (filePaths.isNotEmpty) {
-      try {
-        final deleted =
-            await _channel.invokeMethod<int>('deletePathsDirectly', {
-              'paths': filePaths,
-            }) ??
-            0;
-        if (deleted >= filePaths.length) return;
-      } catch (_) {}
+      directItems.add({
+        'id': entity.id,
+        'isVideo': entity.type == AssetType.video,
+        if (filePath != null && filePath.isNotEmpty) 'path': filePath,
+      });
     }
 
     if (ids.isEmpty) return;
-    try {
-      await PhotoManager.editor.deleteWithIds(ids);
-    } catch (_) {}
+
+    var nativeDeleted = 0;
+    if (filePaths.isNotEmpty || directItems.isNotEmpty) {
+      try {
+        nativeDeleted =
+            await _channel.invokeMethod<int>('deletePathsDirectly', {
+              'paths': filePaths,
+              'items': directItems,
+            }) ??
+            0;
+        for (final id in ids) {
+          DeviceThumbnailCache.invalidateAsset(id);
+        }
+        if (nativeDeleted >= ids.length) return;
+      } catch (_) {}
+    }
+
+    final deletedIds = await PhotoManager.editor.deleteWithIds(ids);
+    for (final id in deletedIds) {
+      DeviceThumbnailCache.invalidateAsset(id);
+    }
+    if (nativeDeleted == 0 && deletedIds.isEmpty) {
+      throw StateError('Could not delete media items');
+    }
   }
 
   @override
@@ -488,12 +606,25 @@ class PhotoManagerMediaService implements DeviceMediaService {
         .where((m) => m.assetEntity != null)
         .map((m) => m.assetEntity!)
         .toList();
-    if (assets.isEmpty) return;
-    try {
-      if (Platform.isAndroid) {
-        await PhotoManager.editor.android.moveToTrash(assets);
-      }
-    } catch (_) {}
+    if (assets.isEmpty || !Platform.isAndroid) return;
+    if (await canManageMedia()) {
+      try {
+        final updated =
+            await _channel.invokeMethod<int>('setMediaTrashedDirectly', {
+              'items': [
+                for (final asset in assets)
+                  {'id': asset.id, 'isVideo': asset.type == AssetType.video},
+              ],
+              'trashed': true,
+            }) ??
+            0;
+        if (updated >= assets.length) return;
+      } catch (_) {}
+    }
+    final movedIds = await PhotoManager.editor.android.moveToTrash(assets);
+    if (movedIds.isEmpty) {
+      throw StateError('Could not move items to Trash');
+    }
   }
 
   @override
@@ -502,12 +633,27 @@ class PhotoManagerMediaService implements DeviceMediaService {
         .where((m) => m.assetEntity != null)
         .map((m) => m.assetEntity!)
         .toList();
-    if (assets.isEmpty) return;
-    try {
-      if (Platform.isAndroid) {
-        await PhotoManager.editor.android.restoreFromTrash(assets);
-      }
-    } catch (_) {}
+    if (assets.isEmpty || !Platform.isAndroid) return;
+    if (await canManageMedia()) {
+      try {
+        final updated =
+            await _channel.invokeMethod<int>('setMediaTrashedDirectly', {
+              'items': [
+                for (final asset in assets)
+                  {'id': asset.id, 'isVideo': asset.type == AssetType.video},
+              ],
+              'trashed': false,
+            }) ??
+            0;
+        if (updated >= assets.length) return;
+      } catch (_) {}
+    }
+    final restoredIds = await PhotoManager.editor.android.restoreFromTrash(
+      assets,
+    );
+    if (restoredIds.isEmpty) {
+      throw StateError('Could not restore items from Trash');
+    }
   }
 
   @override
@@ -520,25 +666,96 @@ class PhotoManagerMediaService implements DeviceMediaService {
         .where((m) => m.assetEntity != null)
         .map((m) => m.assetEntity!)
         .toList();
-    if (targetPath == null || assets.isEmpty) return;
+    if (assets.isEmpty || !Platform.isAndroid) return;
+
+    String? rel;
+    if (targetPath != null) {
+      try {
+        rel = await targetPath.relativePathAsync;
+      } catch (_) {}
+    }
+    final directTargetDir = (rel != null && rel.isNotEmpty)
+        ? rel
+        : (targetAlbum.relativePath != null &&
+              targetAlbum.relativePath!.isNotEmpty)
+        ? targetAlbum.relativePath!
+        : 'Pictures/${targetAlbum.title}';
+
+    final directItems = <Map<String, Object?>>[];
+    for (final asset in assets) {
+      String? filePath;
+      try {
+        filePath = (await asset.file)?.path;
+      } catch (_) {}
+      directItems.add({
+        'id': asset.id,
+        'isVideo': asset.type == AssetType.video,
+        if (filePath != null && filePath.isNotEmpty) 'path': filePath,
+      });
+    }
+
+    // Skip MediaStore.createWriteRequest() whenever MANAGE_MEDIA (Android 12+)
+    // or MANAGE_EXTERNAL_STORAGE is granted by handling the move natively.
     try {
-      if (Platform.isAndroid) {
-        final rel = await targetPath.relativePathAsync;
-        if (rel != null && rel.isNotEmpty) {
-          await PhotoManager.editor.android.moveAssetsToPath(
-            entities: assets,
-            targetPath: rel,
-          );
-          return;
-        }
-        for (final asset in assets) {
+      final moved =
+          await _channel.invokeMethod<int>('movePathsDirectly', {
+            'items': directItems,
+            'targetDir': directTargetDir,
+          }) ??
+          0;
+      if (moved >= assets.length) return;
+    } catch (_) {}
+
+    final alreadyPermitted = await canManageMedia();
+    if (alreadyPermitted && targetPath != null) {
+      for (final asset in assets) {
+        try {
           await PhotoManager.editor.android.moveAssetToAnother(
             entity: asset,
             target: targetPath,
           );
+        } catch (_) {}
+      }
+      return;
+    }
+
+    // Fallback for Scoped Storage: try moveAssetToAnother first (works without
+    // prompting for app-owned assets) before falling back to batch write request.
+    if (targetPath != null) {
+      var movedAllDirect = true;
+      for (final asset in assets) {
+        try {
+          final ok = await PhotoManager.editor.android.moveAssetToAnother(
+            entity: asset,
+            target: targetPath,
+          );
+          if (!ok) {
+            movedAllDirect = false;
+            break;
+          }
+        } catch (_) {
+          movedAllDirect = false;
+          break;
         }
       }
-    } catch (_) {}
+      if (movedAllDirect) return;
+
+      if (rel != null && rel.isNotEmpty) {
+        try {
+          await PhotoManager.editor.android.moveAssetsToPath(
+            entities: assets,
+            targetPath: rel,
+          );
+        } catch (_) {}
+      }
+    } else if (targetAlbum.id.startsWith('folder:')) {
+      try {
+        await PhotoManager.editor.android.moveAssetsToPath(
+          entities: assets,
+          targetPath: 'Pictures/${targetAlbum.title}',
+        );
+      } catch (_) {}
+    }
   }
 
   @override
@@ -551,13 +768,92 @@ class PhotoManagerMediaService implements DeviceMediaService {
         .where((m) => m.assetEntity != null)
         .map((m) => m.assetEntity!)
         .toList();
-    if (targetPath == null || assets.isEmpty) return;
+    if (assets.isEmpty) return;
+
+    if (Platform.isAndroid) {
+      String? rel;
+      if (targetPath != null) {
+        try {
+          rel = await targetPath.relativePathAsync;
+        } catch (_) {}
+      }
+      final directTargetDir = (rel != null && rel.isNotEmpty)
+          ? rel
+          : (targetAlbum.relativePath != null &&
+                targetAlbum.relativePath!.isNotEmpty)
+          ? targetAlbum.relativePath!
+          : 'Pictures/${targetAlbum.title}';
+
+      final directItems = <Map<String, Object?>>[];
+      for (final item in items) {
+        final asset = item.assetEntity;
+        if (asset == null) continue;
+        String? filePath;
+        try {
+          filePath = (await asset.file)?.path;
+        } catch (_) {}
+        directItems.add({
+          'id': asset.id,
+          'isVideo': asset.type == AssetType.video,
+          'title': item.title,
+          if (filePath != null && filePath.isNotEmpty) 'path': filePath,
+        });
+      }
+
+      try {
+        final copied =
+            await _channel.invokeMethod<List<dynamic>>('copyPathsDirectly', {
+              'items': directItems,
+              'targetDir': directTargetDir,
+            }) ??
+            const <dynamic>[];
+        for (final path in copied) {
+          if (path is String && path.isNotEmpty) {
+            PaintingBinding.instance.imageCache.evict(FileImage(File(path)));
+          }
+        }
+        for (final asset in assets) {
+          DeviceThumbnailCache.invalidateAsset(asset.id);
+        }
+        if (copied.length >= assets.length) return;
+      } catch (_) {}
+    }
+
+    if (targetPath == null) {
+      if (Platform.isAndroid && targetAlbum.id.startsWith('folder:')) {
+        final rel = 'Pictures/${targetAlbum.title}';
+        for (final asset in assets) {
+          try {
+            final file = await asset.file;
+            if (file == null || !await file.exists()) continue;
+            final title =
+                asset.title ?? file.uri.pathSegments.lastOrNull ?? 'media';
+            if (asset.type == AssetType.video) {
+              await PhotoManager.editor.saveVideo(
+                file,
+                title: title,
+                relativePath: rel,
+              );
+            } else {
+              await PhotoManager.editor.saveImageWithPath(
+                file.path,
+                title: title,
+                relativePath: rel,
+              );
+            }
+            DeviceThumbnailCache.invalidateAsset(asset.id);
+          } catch (_) {}
+        }
+      }
+      return;
+    }
     try {
       for (final asset in assets) {
         await PhotoManager.editor.copyAssetToPath(
           asset: asset,
           pathEntity: targetPath,
         );
+        DeviceThumbnailCache.invalidateAsset(asset.id);
       }
     } catch (_) {}
   }
@@ -580,8 +876,20 @@ class PhotoManagerMediaService implements DeviceMediaService {
 }
 
 class DeviceThumbnailCache {
-  static const int _maxEntries = 800;
-  static const int _maxBytes = 40 << 20;
+  static const int _maxEntries = 5000;
+  static const int _maxBytes = 128 << 20;
+  static bool _flutterCacheConfigured = false;
+
+  static void ensureFlutterCacheCapacity() {
+    if (_flutterCacheConfigured) return;
+    _flutterCacheConfigured = true;
+    final cache = PaintingBinding.instance.imageCache;
+    if (cache.maximumSize < 3500) cache.maximumSize = 3500;
+    if (cache.maximumSizeBytes < (180 << 20)) {
+      cache.maximumSizeBytes = 180 << 20;
+    }
+  }
+
   static final LinkedHashMap<String, Uint8List> _cache =
       LinkedHashMap<String, Uint8List>();
   static final Map<String, Future<Uint8List?>> _inFlight =
@@ -609,16 +917,23 @@ class DeviceThumbnailCache {
     }
   }
 
-  static Future<Uint8List?> warm(AssetEntity asset, {int size = 96}) async {
-    final key = '${asset.id}_$size';
+  static Future<Uint8List?> warm(
+    AssetEntity asset, {
+    int width = 96,
+    int? height,
+    int quality = 80,
+  }) async {
+    final requestedHeight = height ?? width;
+    final key = '${asset.id}_${width}x$requestedHeight';
     final cached = get(key);
     if (cached != null) return cached;
     final existing = _inFlight[key];
     if (existing != null) return existing;
     final future = _decodeQueue.enqueue(key, () async {
       final data = await asset.thumbnailDataWithSize(
-        ThumbnailSize.square(size),
-        quality: 82,
+        ThumbnailSize(width, requestedHeight),
+        quality: quality,
+        format: ThumbnailFormat.jpeg,
       );
       if (data != null) put(key, data);
       return data;
@@ -632,6 +947,8 @@ class DeviceThumbnailCache {
     return future;
   }
 
+  static Future<void> warmDiskBridge() => _NativeThumbDiskBridge.initDir();
+
   static void clear() {
     _cache.clear();
     _cacheBytes = 0;
@@ -639,9 +956,212 @@ class DeviceThumbnailCache {
     _inFlight.clear();
   }
 
+  static void invalidateAsset(String assetId) {
+    if (assetId.isEmpty) return;
+    final prefix = '${assetId}_';
+    final cacheKeys = _cache.keys.where((k) => k.startsWith(prefix)).toList();
+    for (final k in cacheKeys) {
+      _cacheBytes -= _cache.remove(k)!.length;
+    }
+    final inFlightKeys = _inFlight.keys
+        .where((k) => k.startsWith(prefix))
+        .toList();
+    for (final k in inFlightKeys) {
+      _decodeQueue.cancel(k);
+      _inFlight.remove(k);
+    }
+    _NativeThumbDiskBridge.knownPaths.removeWhere(
+      (k, _) => k.startsWith(prefix),
+    );
+    _NativeThumbDiskBridge.anyThumbByAssetId.remove(assetId);
+    _NativeThumbDiskBridge._anyThumbDimByAssetId.remove(assetId);
+    _NativeThumbDiskBridge.assetFilePaths.remove(assetId);
+  }
+
   static void cancel(String key) {
     _decodeQueue.cancel(key);
     _inFlight.remove(key);
+  }
+}
+
+class _NativeThumbDiskBridge {
+  static const MethodChannel _channel = MethodChannel(
+    'solarium/device_storage',
+  );
+  static String? cacheDir;
+  static final Map<String, String> knownPaths = <String, String>{};
+  static final Map<String, String> anyThumbByAssetId = <String, String>{};
+  static final Map<String, int> _anyThumbDimByAssetId = <String, int>{};
+  static final Map<String, String> assetFilePaths = <String, String>{};
+  static final Map<String, Future<String?>> inFlight =
+      <String, Future<String?>>{};
+  static final Map<String, Future<String?>> pathInFlight =
+      <String, Future<String?>>{};
+  static bool _dirRequested = false;
+
+  static int _parseKeyDim(String key, int sep) {
+    final xIdx = key.indexOf('x', sep + 1);
+    if (xIdx <= sep + 1) return 0;
+    return int.tryParse(key.substring(sep + 1, xIdx)) ?? 0;
+  }
+
+  static Future<void> initDir() async {
+    if (cacheDir != null || _dirRequested) return;
+    _dirRequested = true;
+    try {
+      final dirPath = await _channel.invokeMethod<String>('getThumbCacheDir');
+      cacheDir = dirPath;
+      if (dirPath != null) {
+        final dir = Directory(dirPath);
+        if (await dir.exists()) {
+          await for (final entity in dir.list(followLinks: false)) {
+            if (entity is File && entity.path.endsWith('.jpg')) {
+              final name = entity.uri.pathSegments.last;
+              final key = name.substring(0, name.length - 4);
+              knownPaths[key] = entity.path;
+              final sep = key.indexOf('_');
+              if (sep > 0) {
+                final assetId = key.substring(0, sep);
+                final dim = _parseKeyDim(key, sep);
+                final prevDim = _anyThumbDimByAssetId[assetId] ?? -1;
+                if (dim >= prevDim) {
+                  _anyThumbDimByAssetId[assetId] = dim;
+                  anyThumbByAssetId[assetId] = entity.path;
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {
+      _dirRequested = false;
+    }
+  }
+
+  static void _recordPath(String key, String path) {
+    knownPaths[key] = path;
+    final sep = key.indexOf('_');
+    if (sep > 0) {
+      final assetId = key.substring(0, sep);
+      final dim = _parseKeyDim(key, sep);
+      final prevDim = _anyThumbDimByAssetId[assetId] ?? -1;
+      if (dim >= prevDim) {
+        _anyThumbDimByAssetId[assetId] = dim;
+        anyThumbByAssetId[assetId] = path;
+      }
+    }
+  }
+
+  static String? lookupSync(String key) => knownPaths[key];
+
+  static String? lookupAnyForAsset(String assetId) =>
+      anyThumbByAssetId[assetId];
+
+  static String? lookupFilePathSync(String assetId) => assetFilePaths[assetId];
+
+  static Future<String?> resolveFilePath(AssetEntity asset) {
+    final cached = assetFilePaths[asset.id];
+    if (cached != null) return SynchronousFuture<String?>(cached);
+    final existing = pathInFlight[asset.id];
+    if (existing != null) return existing;
+    final future = () async {
+      try {
+        final nativePath = await _channel.invokeMethod<String>(
+          'resolveAssetPath',
+          {'id': asset.id, 'isVideo': asset.type == AssetType.video},
+        );
+        if (nativePath != null && nativePath.isNotEmpty) {
+          assetFilePaths[asset.id] = nativePath;
+          return nativePath;
+        }
+        final file = await asset.file;
+        if (file != null && file.path.isNotEmpty) {
+          assetFilePaths[asset.id] = file.path;
+          return file.path;
+        }
+        return null;
+      } catch (_) {
+        return null;
+      } finally {
+        pathInFlight.remove(asset.id);
+      }
+    }();
+    pathInFlight[asset.id] = future;
+    return future;
+  }
+
+  static Future<void> resolveFilePathsBatch(List<AssetEntity> assets) async {
+    final payload = <Map<String, dynamic>>[];
+    for (final asset in assets) {
+      if (assetFilePaths.containsKey(asset.id)) continue;
+      payload.add({'id': asset.id, 'isVideo': asset.type == AssetType.video});
+    }
+    if (payload.isEmpty) return;
+    try {
+      final result = await _channel.invokeMapMethod<String, String>(
+        'resolveAssetPathsBatch',
+        {'items': payload},
+      );
+      if (result != null) {
+        assetFilePaths.addAll(result);
+      }
+    } catch (_) {}
+  }
+
+  static void warmBatch(List<AssetEntity> assets, int dim) {
+    final clamped = dim.clamp(96, 360);
+    final payload = <Map<String, dynamic>>[];
+    for (final asset in assets) {
+      final key = '${asset.id}_${clamped}x$clamped';
+      if (knownPaths.containsKey(key)) continue;
+      payload.add({
+        'id': asset.id,
+        'isVideo': asset.type == AssetType.video,
+        'width': clamped,
+        'key': key,
+      });
+    }
+    if (payload.isEmpty) return;
+    _channel
+        .invokeMethod<void>('warmFastThumbnails', {'items': payload})
+        .catchError((_) {});
+  }
+
+  static Future<String?> loadOrCreate(AssetEntity asset, int dim, String key) {
+    final syncPath = lookupSync(key);
+    if (syncPath != null) return SynchronousFuture<String?>(syncPath);
+    final existing = inFlight[key];
+    if (existing != null) return existing;
+
+    final future = () async {
+      try {
+        final path = await _channel.invokeMethod<String>('getFastThumbnail', {
+          'id': asset.id,
+          'isVideo': asset.type == AssetType.video,
+          'width': dim,
+          'height': dim,
+          'key': key,
+        });
+        if (path != null && path.isNotEmpty) {
+          _recordPath(key, path);
+        }
+        return path;
+      } catch (_) {
+        return null;
+      } finally {
+        inFlight.remove(key);
+      }
+    }();
+    inFlight[key] = future;
+    return future;
+  }
+
+  static void cancel(String key) {
+    if (!inFlight.containsKey(key)) return;
+    inFlight.remove(key);
+    _channel
+        .invokeMethod<void>('cancelFastThumbnail', {'key': key})
+        .catchError((_) {});
   }
 }
 
@@ -653,6 +1173,7 @@ class DeviceAssetThumbnail extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.placeholder,
     this.animated = false,
+    this.pinInCache = false,
   });
 
   final AssetEntity asset;
@@ -660,72 +1181,246 @@ class DeviceAssetThumbnail extends StatefulWidget {
   final BoxFit fit;
   final Widget? placeholder;
   final bool animated;
+  final bool pinInCache;
 
   @override
   State<DeviceAssetThumbnail> createState() => _DeviceAssetThumbnailState();
 }
 
 class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
-  Uint8List? _bytes;
-  late String _cacheKey;
+  static final Map<String, ImageProvider> _thumbProviders =
+      <String, ImageProvider>{};
+  static final Map<String, ImageProvider> _pinnedThumbProviders =
+      <String, ImageProvider>{};
+
+  static ImageProvider _thumbProviderFor(
+    String path,
+    int dim, {
+    bool pin = false,
+  }) {
+    final key = '$path@$dim';
+    final pinned = _pinnedThumbProviders[key];
+    if (pinned != null) return pinned;
+    final existing = _thumbProviders[key];
+    if (existing != null) {
+      if (pin) {
+        _pinnedThumbProviders[key] = existing;
+      }
+      return existing;
+    }
+    final provider = ResizeImage(FileImage(File(path)), width: dim);
+    if (pin) {
+      if (_pinnedThumbProviders.length > 200) {
+        _pinnedThumbProviders.remove(_pinnedThumbProviders.keys.first);
+      }
+      return _pinnedThumbProviders[key] = provider;
+    }
+    if (_thumbProviders.length > 400) {
+      _thumbProviders.remove(_thumbProviders.keys.first);
+    }
+    return _thumbProviders[key] = provider;
+  }
+
+  String? _filePath;
+  String? _previewPath;
+  String? _staleFilePath;
+  int _staleDim = 240;
+  String? _animatedGifPath;
+  bool _fallbackToProvider = false;
+  Timer? _debounceTimer;
+
+  int get _dim => widget.size.clamp(96, 420);
+  String get _cacheKey => '${widget.asset.id}_${_dim}x$_dim';
 
   @override
   void initState() {
     super.initState();
-    _load();
+    DeviceThumbnailCache.ensureFlutterCacheCapacity();
+    unawaited(_NativeThumbDiskBridge.initDir());
+    _resolveFast();
   }
 
   @override
   void didUpdateWidget(covariant DeviceAssetThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldDim = oldWidget.size.clamp(96, 420);
     if (oldWidget.asset.id != widget.asset.id ||
-        oldWidget.size != widget.size ||
+        oldDim != _dim ||
         oldWidget.animated != widget.animated) {
-      _load();
+      _debounceTimer?.cancel();
+      final oldKey = '${oldWidget.asset.id}_${oldDim}x$oldDim';
+      _NativeThumbDiskBridge.cancel(oldKey);
+      DeviceThumbnailCache.cancel(oldKey);
+      _staleFilePath = _filePath ?? _previewPath ?? _staleFilePath;
+      if (_filePath != null || _previewPath != null) {
+        _staleDim = oldDim;
+      }
+      _filePath = null;
+      _previewPath = null;
+      _animatedGifPath = null;
+      _fallbackToProvider = false;
+      _resolveFast();
     }
   }
 
-  Future<void> _load() async {
-    _cacheKey = '${widget.asset.id}_${widget.size}';
-    final cached = DeviceThumbnailCache.get(_cacheKey);
-    if (cached != null) {
-      if (mounted) {
-        setState(() => _bytes = cached);
-      }
-      return;
+  void _resolveFast() {
+    final key = _cacheKey;
+    final instant = _NativeThumbDiskBridge.lookupSync(key);
+    if (instant != null) {
+      _filePath = instant;
+    } else {
+      _previewPath = _NativeThumbDiskBridge.lookupAnyForAsset(widget.asset.id);
     }
+    if (widget.animated) {
+      final cachedGif = _NativeThumbDiskBridge.lookupFilePathSync(
+        widget.asset.id,
+      );
+      if (cachedGif != null) {
+        _animatedGifPath = cachedGif;
+      } else {
+        _NativeThumbDiskBridge.resolveFilePath(widget.asset).then((gifPath) {
+          if (!mounted || _cacheKey != key) return;
+          if (gifPath != null && gifPath.isNotEmpty) {
+            setState(() => _animatedGifPath = gifPath);
+          }
+        });
+      }
+    }
+    if (_filePath != null) return;
+    final defer = Scrollable.recommendDeferredLoadingForContext(context);
+    if (!defer) {
+      _startLoad(key);
+    } else {
+      _debounceTimer = Timer(const Duration(milliseconds: 16), () {
+        if (!mounted || _cacheKey != key) return;
+        _startLoad(key);
+      });
+    }
+  }
 
-    final data = await DeviceThumbnailCache.warm(
-      widget.asset,
-      size: widget.size,
-    );
-    if (data != null) {
-      DeviceThumbnailCache.put(_cacheKey, data);
-      if (mounted && _cacheKey == '${widget.asset.id}_${widget.size}') {
-        setState(() => _bytes = data);
+  void _startLoad(String key) {
+    _NativeThumbDiskBridge.loadOrCreate(widget.asset, _dim, key).then((path) {
+      if (!mounted || _cacheKey != key) return;
+      if (path != null && path.isNotEmpty) {
+        setState(() => _filePath = path);
+      } else {
+        setState(() => _fallbackToProvider = true);
       }
-    }
+    });
   }
 
   @override
   void dispose() {
-    DeviceThumbnailCache.cancel(_cacheKey);
+    _debounceTimer?.cancel();
+    final key = _cacheKey;
+    _NativeThumbDiskBridge.cancel(key);
+    DeviceThumbnailCache.cancel(key);
     super.dispose();
+  }
+
+  Widget _buildImageWithPlaceholder(ImageProvider provider, Widget fallback) {
+    return Image(
+      image: provider,
+      fit: widget.fit,
+      width: double.infinity,
+      height: double.infinity,
+      gaplessPlayback: true,
+      filterQuality: FilterQuality.medium,
+      frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+        if (wasSynchronouslyLoaded || frame != null) return child;
+        return fallback;
+      },
+      errorBuilder: (_, _, _) => fallback,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_bytes != null) {
-      return Image(
-        image: MemoryImage(_bytes!),
+    final fallback =
+        (_staleFilePath != null && File(_staleFilePath!).existsSync())
+        ? Image(
+            image: _thumbProviderFor(
+              _staleFilePath!,
+              _staleDim,
+              pin: widget.pinInCache,
+            ),
+            fit: widget.fit,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+          )
+        : (widget.placeholder ?? const ColoredBox(color: Color(0xFF141416)));
+    if (widget.animated && _animatedGifPath != null) {
+      return Image.file(
+        File(_animatedGifPath!),
         fit: widget.fit,
         width: double.infinity,
         height: double.infinity,
         gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => fallback,
       );
     }
-    return widget.placeholder ?? const ColoredBox(color: Colors.black);
+    final path = _filePath ?? _previewPath;
+    if (path != null) {
+      return _buildImageWithPlaceholder(
+        _thumbProviderFor(path, _dim, pin: widget.pinInCache),
+        fallback,
+      );
+    }
+    if (_fallbackToProvider) {
+      return _buildImageWithPlaceholder(
+        _AssetThumbnailProvider(widget.asset, _dim),
+        fallback,
+      );
+    }
+    return fallback;
   }
+}
+
+class _AssetThumbnailProvider extends ImageProvider<_AssetThumbnailProvider> {
+  const _AssetThumbnailProvider(this.asset, this.size);
+
+  final AssetEntity asset;
+  final int size;
+
+  @override
+  Future<_AssetThumbnailProvider> obtainKey(ImageConfiguration configuration) {
+    return SynchronousFuture<_AssetThumbnailProvider>(this);
+  }
+
+  @override
+  ImageStreamCompleter loadImage(
+    _AssetThumbnailProvider key,
+    ImageDecoderCallback decode,
+  ) {
+    return MultiFrameImageStreamCompleter(
+      codec: _loadAsync(key, decode),
+      scale: 1.0,
+    );
+  }
+
+  Future<ui.Codec> _loadAsync(
+    _AssetThumbnailProvider key,
+    ImageDecoderCallback decode,
+  ) async {
+    final bytes = await DeviceThumbnailCache.warm(key.asset, width: key.size);
+    if (bytes == null || bytes.isEmpty) {
+      throw StateError('Empty thumbnail bytes for ${key.asset.id}');
+    }
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    return decode(buffer);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _AssetThumbnailProvider &&
+      other.asset.id == asset.id &&
+      other.size == size;
+
+  @override
+  int get hashCode => Object.hash(asset.id, size);
 }
 
 class DeviceFullImage extends StatefulWidget {
@@ -740,76 +1435,236 @@ class DeviceFullImage extends StatefulWidget {
   final BoxFit fit;
   final int cacheWidth;
 
+  static final ValueNotifier<bool> scrubbingNotifier = ValueNotifier<bool>(
+    false,
+  );
+  static bool get isScrubbing => scrubbingNotifier.value;
+  static set isScrubbing(bool value) {
+    if (scrubbingNotifier.value != value) {
+      scrubbingNotifier.value = value;
+    }
+  }
+
+  static void warmPaths(List<AssetEntity> assets) {
+    unawaited(_NativeThumbDiskBridge.resolveFilePathsBatch(assets));
+  }
+
+  static final Map<String, ImageProvider> _prov = <String, ImageProvider>{};
+  static ImageProvider _providerFor(String path, int w) {
+    final gif = path.toLowerCase().endsWith(".gif");
+    final k = gif ? "g:$path" : "$path@$w";
+    if (_prov.containsKey(k)) return _prov[k]!;
+    if (_prov.length > 160) _prov.remove(_prov.keys.first);
+    return _prov[k] = gif
+        ? FileImage(File(path)) as ImageProvider
+        : ResizeImage(FileImage(File(path)), width: w);
+  }
+
+  static Future<void> prepareForOpen(
+    BuildContext ctx,
+    AssetEntity a, {
+    int cacheWidth = 1440,
+  }) async {
+    try {
+      final p = await _NativeThumbDiskBridge.resolveFilePath(a)
+          .timeout(const Duration(milliseconds: 90), onTimeout: () => null);
+      if (p != null && ctx.mounted)
+        await precacheImage(
+          _providerFor(p, cacheWidth),
+          ctx,
+        ).timeout(const Duration(milliseconds: 120), onTimeout: () {});
+    } catch (_) {}
+  }
+
+  static void warmPath(AssetEntity asset) {
+    unawaited(_NativeThumbDiskBridge.resolveFilePath(asset));
+  }
+
+  static void warmGridBatch(List<AssetEntity> assets, int dim) {
+    _NativeThumbDiskBridge.warmBatch(assets, dim);
+  }
+
+  static Future<void> preload(
+    BuildContext context,
+    AssetEntity asset, {
+    int cacheWidth = 1440,
+    int height = 1920,
+  }) async {
+    final directPath = await _NativeThumbDiskBridge.resolveFilePath(asset);
+    if (!context.mounted) return;
+    if (directPath != null) {
+      await precacheImage(_providerFor(directPath, cacheWidth), context);
+      return;
+    }
+    final bytes = await DeviceThumbnailCache.warm(
+      asset,
+      width: cacheWidth,
+      height: height,
+      quality: 85,
+    );
+    if (bytes != null && context.mounted) {
+      await precacheImage(MemoryImage(bytes), context);
+    }
+  }
+
   @override
   State<DeviceFullImage> createState() => _DeviceFullImageState();
 }
 
 class _DeviceFullImageState extends State<DeviceFullImage> {
-  File? _file;
-  Uint8List? _fallbackBytes;
+  String? _directFilePath;
+  Uint8List? _bytes;
+  String? _instantDiskThumbPath;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    DeviceFullImage.scrubbingNotifier.addListener(_onScrubStateChanged);
+    _syncInstantState();
     _load();
+  }
+
+  void _syncInstantState() {
+    _directFilePath = _NativeThumbDiskBridge.lookupFilePathSync(
+      widget.asset.id,
+    );
+    _instantDiskThumbPath = _NativeThumbDiskBridge.lookupAnyForAsset(
+      widget.asset.id,
+    );
+    _bytes = null;
+  }
+
+  void _onScrubStateChanged() {
+    if (!DeviceFullImage.isScrubbing &&
+        _directFilePath == null &&
+        _bytes == null &&
+        mounted) {
+      _load();
+    }
   }
 
   @override
   void didUpdateWidget(covariant DeviceFullImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.asset.id != widget.asset.id) {
-      _file = null;
-      _fallbackBytes = null;
+      _syncInstantState();
       _load();
     }
   }
 
+  @override
+  void dispose() {
+    DeviceFullImage.scrubbingNotifier.removeListener(_onScrubStateChanged);
+    super.dispose();
+  }
+
   Future<void> _load() async {
-    final cachedThumb =
-        DeviceThumbnailCache.get('${widget.asset.id}_240') ??
-        DeviceThumbnailCache.get('${widget.asset.id}_140');
-    if (cachedThumb != null && mounted) {
-      setState(() => _fallbackBytes = cachedThumb);
+    final generation = ++_loadGeneration;
+    // Start full-resolution path discovery immediately on frame 0 in parallel
+    // with any fallback preview lookup so crisp decode never waits behind
+    // generating a low-res thumbnail.
+    final pathFuture = _directFilePath == null
+        ? _NativeThumbDiskBridge.resolveFilePath(widget.asset)
+        : SynchronousFuture<String?>(_directFilePath);
+
+    if (_instantDiskThumbPath == null && _directFilePath == null) {
+      unawaited(
+        _NativeThumbDiskBridge.loadOrCreate(
+          widget.asset,
+          320,
+          '${widget.asset.id}_320x320',
+        ).then((quickThumb) {
+          if (mounted &&
+              generation == _loadGeneration &&
+              _directFilePath == null &&
+              quickThumb != null) {
+            setState(() => _instantDiskThumbPath = quickThumb);
+          }
+        }),
+      );
     }
 
-    final hiRes = await widget.asset.thumbnailDataWithSize(
-      ThumbnailSize.square(widget.cacheWidth),
-      quality: 90,
+    if (_directFilePath != null || DeviceFullImage.isScrubbing) {
+      if (DeviceFullImage.isScrubbing) {
+        // Warm path lookup while scrubbing without starting full-res decode.
+        unawaited(pathFuture);
+      }
+      return;
+    }
+
+    final resolvedPath = await pathFuture;
+    if (mounted && generation == _loadGeneration && resolvedPath != null) {
+      setState(() => _directFilePath = resolvedPath);
+      return;
+    }
+
+    if (!mounted ||
+        generation != _loadGeneration ||
+        DeviceFullImage.isScrubbing) {
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final height = (size.height * dpr).round().clamp(720, 2560);
+    final display = await DeviceThumbnailCache.warm(
+      widget.asset,
+      width: widget.cacheWidth,
+      height: height,
+      quality: 85,
     );
-    if (mounted && hiRes != null) {
-      setState(() => _fallbackBytes = hiRes);
-    }
-    if (widget.asset.type == AssetType.video) return;
-
-    final f = await widget.asset.file;
-    if (mounted && f != null) {
-      setState(() => _file = f);
+    if (mounted && generation == _loadGeneration && display != null) {
+      setState(() => _bytes = display);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_file != null) {
-      return Image(
-        image: ResizeImage(FileImage(_file!), width: widget.cacheWidth),
-        fit: widget.fit,
-        width: double.infinity,
-        height: double.infinity,
-        gaplessPlayback: true,
-      );
-    }
-    if (_fallbackBytes != null) {
-      return Image(
-        image: ResizeImage(
-          MemoryImage(_fallbackBytes!),
-          width: widget.cacheWidth,
-        ),
-        fit: widget.fit,
-        width: double.infinity,
-        height: double.infinity,
-        gaplessPlayback: true,
-      );
-    }
-    return const ColoredBox(color: Colors.black);
+    final thumbLayer = _instantDiskThumbPath != null
+        ? Image.file(
+            File(_instantDiskThumbPath!),
+            key: ValueKey('thumb_${widget.asset.id}'),
+            fit: widget.fit,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+          )
+        : const ColoredBox(color: Colors.black);
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        thumbLayer,
+        if (_directFilePath != null)
+          Image(
+            key: ValueKey('full_${widget.asset.id}'),
+            image: DeviceFullImage._providerFor(
+              _directFilePath!,
+              widget.cacheWidth,
+            ),
+            fit: widget.fit,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) {
+                return child;
+              }
+              return const SizedBox.shrink();
+            },
+          )
+        else if (_bytes != null)
+          Image(
+            key: ValueKey('bytes_${widget.asset.id}'),
+            image: MemoryImage(_bytes!),
+            fit: widget.fit,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+          ),
+      ],
+    );
   }
 }

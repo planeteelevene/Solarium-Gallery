@@ -7,28 +7,97 @@ import '../models/gallery_models.dart';
 import '../services/device_media_service.dart';
 
 class AlbumCoverArtwork extends StatelessWidget {
-  const AlbumCoverArtwork({super.key, required this.album});
+  const AlbumCoverArtwork({
+    super.key,
+    required this.album,
+    this.borderRadius = 18,
+  });
 
   final AlbumItem album;
+  final double borderRadius;
+
+  static final Map<String, ImageProvider> _cachedCoverProviders =
+      <String, ImageProvider>{};
+
+  static ImageProvider _cachedCoverProviderFor(String path) {
+    final existing = _cachedCoverProviders.remove(path);
+    if (existing != null) {
+      return _cachedCoverProviders[path] = existing;
+    }
+    if (_cachedCoverProviders.length >= 250) {
+      _cachedCoverProviders.remove(_cachedCoverProviders.keys.first);
+    }
+    return _cachedCoverProviders[path] = ResizeImage(
+      FileImage(File(path)),
+      width: 360,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     const fallback = ColoredBox(color: Colors.black);
-    final artwork = album.isGroup
-        ? GroupedAlbumArtwork(album: album)
-        : album.cachedCoverPath != null &&
-              File(album.cachedCoverPath!).existsSync()
-        ? Image.file(
-            File(album.cachedCoverPath!),
+    final liveCoverAsset = album.isCustomCoverLocked
+        ? (album.customCover?.assetEntity ?? album.coverAsset)
+        : (album.customCover?.assetEntity ??
+              album.coverAsset ??
+              album.items.firstOrNull?.assetEntity);
+    final cachedPath =
+        (album.isCustomCoverLocked ? album.coverOverridePath : null) ??
+        album.cachedCoverPath;
+    final hasCachedPath = cachedPath != null && cachedPath.isNotEmpty;
+    final cachedImage = hasCachedPath
+        ? Image(
+            key: ValueKey('cached_cover_${album.id}'),
+            image: _cachedCoverProviderFor(cachedPath),
             fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
             gaplessPlayback: true,
-            filterQuality: FilterQuality.low,
-            cacheWidth: 500,
+            filterQuality: FilterQuality.medium,
+            errorBuilder: (_, _, _) =>
+                liveCoverAsset != null ? const SizedBox.shrink() : fallback,
           )
-        : fallback;
-    return AspectRatio(
-      aspectRatio: 1,
-      child: ClipRRect(borderRadius: BorderRadius.circular(18), child: artwork),
+        : null;
+    final Widget artwork;
+    if (album.isGroup && !album.hasLockedCustomCover) {
+      artwork = GroupedAlbumArtwork(album: album);
+    } else if (liveCoverAsset != null && cachedImage != null) {
+      artwork = Stack(
+        fit: StackFit.expand,
+        children: [
+          cachedImage,
+          DeviceAssetThumbnail(
+            key: ValueKey('cover_${album.id}'),
+            asset: liveCoverAsset,
+            size: 360,
+            fit: BoxFit.cover,
+            pinInCache: true,
+            placeholder: const SizedBox.shrink(),
+          ),
+        ],
+      );
+    } else if (liveCoverAsset != null) {
+      artwork = DeviceAssetThumbnail(
+        key: ValueKey('cover_${album.id}'),
+        asset: liveCoverAsset,
+        size: 360,
+        fit: BoxFit.cover,
+        pinInCache: true,
+        placeholder: fallback,
+      );
+    } else {
+      artwork = cachedImage ?? fallback;
+    }
+    return RepaintBoundary(
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: borderRadius > 0
+            ? ClipRRect(
+                borderRadius: BorderRadius.circular(borderRadius),
+                child: artwork,
+              )
+            : artwork,
+      ),
     );
   }
 }
@@ -687,4 +756,161 @@ class _MediaArtPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MediaArtPainter oldDelegate) =>
       oldDelegate.variant != variant || oldDelegate.palette != palette;
+}
+
+class SolariumExpressiveLoader extends StatefulWidget {
+  const SolariumExpressiveLoader({
+    super.key,
+    this.color = Colors.white,
+    this.size = 48,
+    this.contained = false,
+    this.containerColor,
+  });
+
+  final Color color;
+  final double size;
+  final bool contained;
+  final Color? containerColor;
+
+  @override
+  State<SolariumExpressiveLoader> createState() =>
+      _SolariumExpressiveLoaderState();
+}
+
+class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
+    with SingleTickerProviderStateMixin {
+  // 7 morph beats matching Android M3 Expressive IndeterminateIndicatorPolygons (650ms per beat)
+  static const int _shapeCount = 7;
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 650 * _shapeCount),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final indicator = SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, _) => CustomPaint(
+          painter: _M3ExpressiveLoadingPainter(
+            progress: _controller.value,
+            color: widget.color,
+          ),
+        ),
+      ),
+    );
+
+    if (!widget.contained) return indicator;
+    return Container(
+      width: widget.size * 1.45,
+      height: widget.size * 1.45,
+      decoration: BoxDecoration(
+        color:
+            widget.containerColor ??
+            Theme.of(context).colorScheme.secondaryContainer,
+        shape: BoxShape.circle,
+      ),
+      alignment: Alignment.center,
+      child: indicator,
+    );
+  }
+}
+
+class _M3ExpressiveLoadingPainter extends CustomPainter {
+  const _M3ExpressiveLoadingPainter({
+    required this.progress,
+    required this.color,
+  });
+
+  final double progress;
+  final Color color;
+
+  static const int _shapeCount = 7;
+  static const int _samples = 180;
+
+  // Evaluates radial distance r(theta) for each of the 7 Material 3 Expressive shapes:
+  // 0: SoftBurst (10-point soft star), 1: Cookie9Sided, 2: Rounded Pentagon,
+  // 3: Pill (capsule), 4: Sunny (8-ray scalloped), 5: Cookie4Sided (clover), 6: Oval/Circle
+  static double _shapeRadius(int shapeIndex, double theta, double base) {
+    switch (shapeIndex % _shapeCount) {
+      case 0: // SoftBurst
+        return base * (0.90 + 0.14 * math.cos(10 * theta));
+      case 1: // Cookie9Sided
+        return base * (0.93 + 0.10 * math.cos(9 * theta));
+      case 2: // Rounded Pentagon
+        final sector = (theta % (2 * math.pi / 5)) - (math.pi / 5);
+        final poly = 0.84 / math.cos(sector * 0.72);
+        return base * poly;
+      case 3: // Pill
+        final c = math.cos(theta);
+        final s = math.sin(theta);
+        final rx = base * 1.12;
+        final ry = base * 0.68;
+        return (rx * ry) / math.sqrt(ry * ry * c * c + rx * rx * s * s);
+      case 4: // Sunny
+        return base * (0.91 + 0.13 * math.cos(8 * theta));
+      case 5: // Cookie4Sided
+        return base * (0.92 + 0.15 * math.cos(4 * theta));
+      case 6: // Soft Circle / Oval
+      default:
+        return base * (0.96 + 0.04 * math.cos(2 * theta));
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scaled = progress * _shapeCount;
+    final step = scaled.floor() % _shapeCount;
+    final localT = scaled - scaled.floor();
+
+    // Spring-damped morph during the first 62% of each beat, followed by a brief settle hold
+    final morphRaw = (localT / 0.62).clamp(0.0, 1.0);
+    final morph = Curves.easeOutBack.transform(morphRaw);
+    final rotTween = Curves.easeOutCubic.transform(morphRaw);
+
+    // Continuous slow drift + 51.4 deg (2*pi/7) rotation impulse per morph beat
+    final baseAngle =
+        (progress * 2 * math.pi) +
+        ((step + rotTween) * (2 * math.pi / _shapeCount));
+
+    final center = Offset(size.width / 2, size.height / 2);
+    final baseRadius = size.width * 0.37;
+    final path = Path();
+
+    for (int i = 0; i <= _samples; i++) {
+      final theta = (i / _samples) * 2 * math.pi;
+      final rA = _shapeRadius(step, theta, baseRadius);
+      final rB = _shapeRadius(step + 1, theta, baseRadius);
+      final r = rA + (rB - rA) * morph;
+      final worldAngle = theta + baseAngle;
+      final x = center.dx + r * math.cos(worldAngle);
+      final y = center.dy + r * math.sin(worldAngle);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.close();
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _M3ExpressiveLoadingPainter oldDelegate) =>
+      oldDelegate.progress != progress || oldDelegate.color != color;
 }

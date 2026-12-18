@@ -4,20 +4,29 @@ import android.Manifest
 import android.app.PictureInPictureParams
 import android.app.PendingIntent
 import android.app.RemoteAction
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.CancellationSignal
+import android.provider.MediaStore
+import android.util.Size
 import android.media.MediaScannerConnection
 import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Environment
 import android.util.Rational
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -25,8 +34,13 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 class MainActivity : FlutterActivity() {
@@ -53,6 +67,10 @@ class MainActivity : FlutterActivity() {
     private var flutterChannel: MethodChannel? = null
     private var mediaSessionChannel: MethodChannel? = null
     private var pendingOpenActiveMedia = false
+    private val thumbExecutor = Executors.newFixedThreadPool(12)
+    private val activeThumbSignals = ConcurrentHashMap<String, CancellationSignal>()
+    private val resolvedAssetPathCache = ConcurrentHashMap<String, String>()
+    private val frameExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -131,6 +149,93 @@ class MainActivity : FlutterActivity() {
                     "checkPermissions" -> {
                         result.success(getPermissionSnapshot())
                     }
+                    "getThumbCacheDir" -> {
+                        val dir = File(cacheDir, "solarium_thumbs").apply { if (!exists()) mkdirs() }
+                        result.success(dir.absolutePath)
+                    }
+                    "clearThumbCacheDir" -> {
+                        thumbExecutor.execute {
+                            File(cacheDir, "solarium_thumbs").deleteRecursively()
+                        }
+                        result.success(true)
+                    }
+                    "cancelFastThumbnail" -> {
+                        val key = call.argument<String>("key")
+                        if (key != null) {
+                            activeThumbSignals.remove(key)?.cancel()
+                        }
+                        result.success(true)
+                    }
+                                        "resolveAssetPathsBatch" -> {
+                        val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
+                        thumbExecutor.execute {
+                            val resolved = HashMap<String, String>(items.size)
+                            for (item in items) {
+                                val id = item["id"]?.toString() ?: continue
+                                val isVideo = item["isVideo"] as? Boolean ?: false
+                                val path = resolveMediaStoreFilePath(id, isVideo)
+                                if (path != null) {
+                                    resolved[id] = path
+                                }
+                            }
+                            runOnUiThread { result.success(resolved) }
+                        }
+                    }
+                    "resolveAssetPath" -> {
+                        val id = call.argument<String>("id")
+                        val isVideo = call.argument<Boolean>("isVideo") ?: false
+                        if (id.isNullOrEmpty()) {
+                            result.success(null)
+                        } else {
+                            val cached = resolvedAssetPathCache[id]
+                            if (cached != null) {
+                                result.success(cached)
+                            } else {
+                                thumbExecutor.execute {
+                                    val path = resolveMediaStoreFilePath(id, isVideo)
+                                    runOnUiThread { result.success(path) }
+                                }
+                            }
+                        }
+                    }
+                    "warmFastThumbnails" -> {
+                        val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
+                        val dir = File(cacheDir, "solarium_thumbs").apply { if (!exists()) mkdirs() }
+                        for (item in items) {
+                            val id = item["id"]?.toString() ?: continue
+                            val isVideo = item["isVideo"] as? Boolean ?: false
+                            val width = ((item["width"] as? Number)?.toInt() ?: 160).coerceIn(64, 512)
+                            val key = item["key"]?.toString() ?: "${id}_${width}x${width}"
+                            val outFile = File(dir, "$key.jpg")
+                            if (!outFile.exists() || outFile.length() == 0L) {
+                                thumbExecutor.execute {
+                                    generateNativeThumbnail(id, isVideo, width, width, key, outFile)
+                                }
+                            }
+                        }
+                        result.success(true)
+                    }
+                    "getFastThumbnail" -> {
+                        val id = call.argument<String>("id")
+                        val isVideo = call.argument<Boolean>("isVideo") ?: false
+                        val width = (call.argument<Int>("width") ?: 160).coerceIn(64, 512)
+                        val height = (call.argument<Int>("height") ?: width).coerceIn(64, 512)
+                        val key = call.argument<String>("key") ?: "${id}_${width}x${height}"
+                        if (id.isNullOrEmpty()) {
+                            result.success(null)
+                        } else {
+                            val dir = File(cacheDir, "solarium_thumbs").apply { if (!exists()) mkdirs() }
+                            val outFile = File(dir, "$key.jpg")
+                            if (outFile.exists() && outFile.length() > 0L) {
+                                result.success(outFile.absolutePath)
+                            } else {
+                                thumbExecutor.execute {
+                                    val path = generateNativeThumbnail(id, isVideo, width, height, key, outFile)
+                                    runOnUiThread { result.success(path) }
+                                }
+                            }
+                        }
+                    }
                     "requestNotificationPermission" -> {
                         requestNotificationPermission(result)
                     }
@@ -148,6 +253,13 @@ class MainActivity : FlutterActivity() {
                         }
                         startActivityForResult(intent, REQ_FONT_FILE)
                     }
+                    "canManageMedia" -> {
+                        result.success(canManageMediaAccess())
+                    }
+                    "requestManageMedia" -> {
+                        openManageMediaSettings()
+                        result.success(true)
+                    }
                     "openAllFilesAccessSettings" -> {
                         openAllFilesAccessSettings()
                         result.success(true)
@@ -160,9 +272,44 @@ class MainActivity : FlutterActivity() {
                     }
                     "deletePathsDirectly" -> {
                         val paths = call.argument<List<String>>("paths") ?: emptyList()
+                        val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
                         Thread {
-                            val deletedCount = deletePathsDirectly(paths)
+                            val deletedCount = deleteMediaDirectly(items, paths)
                             runOnUiThread { result.success(deletedCount) }
+                        }.start()
+                    }
+                    "setMediaTrashedDirectly" -> {
+                        val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                        val trashed = call.argument<Boolean>("trashed") ?: true
+                        Thread {
+                            val updatedCount = setMediaTrashedDirectly(items, trashed)
+                            runOnUiThread { result.success(updatedCount) }
+                        }.start()
+                    }
+                    "copyPathsDirectly" -> {
+                        val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                        val targetDir = call.argument<String>("targetDir") ?: ""
+                        Thread {
+                            val copiedPaths = copyPathsDirectly(items, targetDir)
+                            runOnUiThread { result.success(copiedPaths) }
+                        }.start()
+                    }
+                    "movePathsDirectly" -> {
+                        val items = call.argument<List<Map<String, Any?>>>("items") ?: emptyList()
+                        val targetDir = call.argument<String>("targetDir") ?: ""
+                        Thread {
+                            val movedCount = movePathsDirectly(items, targetDir)
+                            runOnUiThread { result.success(movedCount) }
+                        }.start()
+                    }
+                    "renameMediaFile" -> {
+                        val id = call.argument<String>("id")
+                        val isVideo = call.argument<Boolean>("isVideo") ?: false
+                        val oldPath = call.argument<String>("oldPath")
+                        val newFileName = call.argument<String>("newFileName") ?: ""
+                        Thread {
+                            val ok = renameMediaFile(id, isVideo, oldPath, newFileName)
+                            runOnUiThread { result.success(ok) }
                         }.start()
                     }
                     "shareFiles" -> {
@@ -193,11 +340,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "extractVideoFrame" -> {
                         val path = call.argument<String>("path")
-                        val timeUs = call.argument<Long>("timeUs") ?: 0L
-                        Thread {
+                        val timeUs = call.argument<Number>("timeUs")?.toLong() ?: 0L
+                        frameExecutor.execute {
                             val bytes = extractVideoFrame(path, timeUs)
                             runOnUiThread { result.success(bytes) }
-                        }.start()
+                        }
                     }
                     "setScreenBrightness" -> {
                         val value = (call.argument<Double>("value") ?: 1.0).coerceIn(0.05, 1.0)
@@ -393,8 +540,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun canManageMediaAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaStore.canManageMedia(this)
+        } else {
+            hasFullStorageAccess()
+        }
+    }
+
     private fun getPermissionSnapshot(): Map<String, Boolean> {
         val fullStorage = hasFullStorageAccess()
+        val manageMedia = canManageMediaAccess()
 
         val notifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -419,6 +575,7 @@ class MainActivity : FlutterActivity() {
 
         return mapOf(
             "fullStorageAccess" to fullStorage,
+            "manageMedia" to manageMedia,
             "notifications" to notifications,
             "mediaImages" to mediaImages
         )
@@ -501,6 +658,21 @@ class MainActivity : FlutterActivity() {
         return uri.lastPathSegment?.substringAfterLast('/')
     }
 
+    private fun openManageMediaSettings() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_MANAGE_MEDIA,
+                    Uri.parse("package:$packageName")
+                )
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        openAllFilesAccessSettings()
+    }
+
     private fun openAllFilesAccessSettings() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             try {
@@ -575,32 +747,648 @@ class MainActivity : FlutterActivity() {
         return discovered.values.sortedByDescending { it["mediaCount"] as Int }
     }
 
-    private fun deletePathsDirectly(paths: List<String>): Int {
-        if (!hasFullStorageAccess() || paths.isEmpty()) return 0
+    private fun includeTrashedArgs(): Bundle? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+            }
+        } else {
+            null
+        }
+    }
+
+    private fun mediaStoreRowExists(numericId: Long, isVideo: Boolean): Boolean {
+        val candidates = listOf(
+            ContentUris.withAppendedId(
+                if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                numericId
+            ),
+            ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), numericId)
+        )
+        val args = includeTrashedArgs()
+        for (uri in candidates) {
+            val found = try {
+                val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), args, null)
+                } else {
+                    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+                }
+                cursor?.use { it.moveToFirst() } ?: false
+            } catch (_: Exception) {
+                false
+            }
+            if (found) return true
+        }
+        return false
+    }
+
+    private fun deleteMediaDirectly(
+        items: List<Map<String, Any?>>,
+        paths: List<String>
+    ): Int {
+        val canManageMedia = canManageMediaAccess()
+        val fullStorage = hasFullStorageAccess()
+        if (!canManageMedia && !fullStorage) return 0
+
         var deleted = 0
         val deletedPaths = mutableListOf<String>()
-        for (rawPath in paths) {
-            val target = File(rawPath)
-            if (!target.exists()) continue
-            val ok = if (target.isDirectory) {
-                target.deleteRecursively()
-            } else {
-                target.delete()
+        val handledPaths = mutableSetOf<String>()
+        val trashedArgs = includeTrashedArgs()
+
+        for (entry in items) {
+            val id = entry["id"]?.toString()
+            val isVideo = entry["isVideo"] as? Boolean ?: false
+            val entryPath = entry["path"]?.toString()
+            val numericId = id?.toLongOrNull()
+            var entryDeleted = false
+
+            if (canManageMedia && numericId != null) {
+                val candidates = listOf(
+                    ContentUris.withAppendedId(
+                        if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        numericId
+                    ),
+                    ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), numericId)
+                )
+                for (uri in candidates) {
+                    val rows = try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            contentResolver.delete(uri, trashedArgs)
+                        } else {
+                            contentResolver.delete(uri, null, null)
+                        }
+                    } catch (_: Exception) {
+                        0
+                    }
+                    if (rows > 0) {
+                        entryDeleted = true
+                        break
+                    }
+                }
             }
-            if (ok) {
+
+            if (!entryDeleted && fullStorage) {
+                val livePath = when {
+                    !entryPath.isNullOrBlank() && File(entryPath).exists() -> entryPath
+                    !id.isNullOrBlank() -> resolveMediaStoreFilePath(id, isVideo, includeTrashed = true)
+                    else -> null
+                }
+                if (!livePath.isNullOrBlank()) {
+                    val file = File(livePath)
+                    if (file.exists() && file.delete()) {
+                        entryDeleted = true
+                        handledPaths.add(file.absolutePath)
+                        deletedPaths.add(file.absolutePath)
+                    }
+                }
+            }
+
+            if (!entryDeleted && numericId != null && !mediaStoreRowExists(numericId, isVideo)) {
+                val diskStillExists = !entryPath.isNullOrBlank() && File(entryPath).exists()
+                if (!diskStillExists) {
+                    entryDeleted = true
+                }
+            }
+
+            if (entryDeleted) {
                 deleted++
-                deletedPaths.add(target.absolutePath)
+                if (id != null) resolvedAssetPathCache.remove(id)
+                if (!entryPath.isNullOrBlank()) {
+                    handledPaths.add(entryPath)
+                    deletedPaths.add(entryPath)
+                }
             }
         }
+
+        if (fullStorage && paths.isNotEmpty()) {
+            val extRoot = Environment.getExternalStorageDirectory()
+            for (rawPath in paths) {
+                if (rawPath.isBlank() || handledPaths.contains(rawPath)) continue
+                val trimmed = rawPath.trim()
+                val target = if (trimmed.startsWith("/")) {
+                    File(trimmed)
+                } else if (extRoot != null) {
+                    File(extRoot, trimmed.trim('/'))
+                } else {
+                    continue
+                }
+                if (handledPaths.contains(target.absolutePath) || !target.exists()) continue
+                val ok = if (target.isDirectory) {
+                    target.deleteRecursively()
+                } else {
+                    target.delete()
+                }
+                if (ok) {
+                    deleted++
+                    deletedPaths.add(target.absolutePath)
+                }
+            }
+        }
+
         if (deletedPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(
                 this,
-                deletedPaths.toTypedArray(),
+                deletedPaths.distinct().toTypedArray(),
                 null,
                 null
             )
         }
         return deleted
+    }
+
+    private fun setMediaTrashedDirectly(
+        items: List<Map<String, Any?>>,
+        trashed: Boolean
+    ): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            !MediaStore.canManageMedia(this) ||
+            items.isEmpty()
+        ) {
+            return 0
+        }
+        var updated = 0
+        val trashedArgs = includeTrashedArgs()
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.IS_TRASHED, if (trashed) 1 else 0)
+        }
+        for (entry in items) {
+            val id = entry["id"]?.toString()
+            val isVideo = entry["isVideo"] as? Boolean ?: false
+            val numericId = id?.toLongOrNull() ?: continue
+            val candidates = listOf(
+                ContentUris.withAppendedId(
+                    if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    numericId
+                ),
+                ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), numericId)
+            )
+            var rows = 0
+            for (uri in candidates) {
+                rows = try {
+                    if (trashed) {
+                        contentResolver.update(uri, values, null, null)
+                    } else {
+                        val direct = contentResolver.update(uri, values, null, null)
+                        if (direct > 0) direct else contentResolver.update(uri, values, trashedArgs)
+                    }
+                } catch (_: Exception) {
+                    0
+                }
+                if (rows > 0) break
+            }
+            if (rows > 0) {
+                updated++
+                resolvedAssetPathCache.remove(id)
+            }
+        }
+        return updated
+    }
+
+    private fun resolveTargetDirAndRelPath(rawTargetDir: String): Pair<File, String?>? {
+        val trimmedTarget = rawTargetDir.trim()
+        if (trimmedTarget.isEmpty()) return null
+        val extRoot = Environment.getExternalStorageDirectory()
+        val extRootPath = extRoot?.absolutePath?.trimEnd('/') ?: ""
+        val targetDir = if (trimmedTarget.startsWith("/")) {
+            File(trimmedTarget)
+        } else {
+            if (extRoot == null) return null
+            val cleanRel = trimmedTarget.trim('/')
+            if (cleanRel.isEmpty()) extRoot else File(extRoot, cleanRel)
+        }
+        val normalizedRelPath: String? = run {
+            val rawRel = if (trimmedTarget.startsWith("/")) {
+                if (extRootPath.isNotEmpty() && trimmedTarget.startsWith("$extRootPath/")) {
+                    trimmedTarget.removePrefix("$extRootPath/").trim('/')
+                } else {
+                    null
+                }
+            } else {
+                trimmedTarget.trim('/')
+            }
+            if (rawRel.isNullOrEmpty()) null else "$rawRel/"
+        }
+        if (!targetDir.exists()) {
+            targetDir.mkdirs()
+        }
+        if (!targetDir.exists() || !targetDir.isDirectory) return null
+        return Pair(targetDir, normalizedRelPath)
+    }
+
+    private fun uniqueDestinationFile(targetDir: File, preferredName: String): File {
+        val cleanName = preferredName.ifBlank { "media_${System.currentTimeMillis()}" }
+        var candidate = File(targetDir, cleanName)
+        if (!candidate.exists()) return candidate
+        val dot = cleanName.lastIndexOf('.')
+        val stem = if (dot > 0) cleanName.substring(0, dot) else cleanName
+        val ext = if (dot > 0) cleanName.substring(dot) else ""
+        var suffix = 1
+        while (candidate.exists()) {
+            candidate = File(targetDir, "${stem}_$suffix$ext")
+            suffix++
+        }
+        return candidate
+    }
+
+    private fun streamCopyAndFlush(input: InputStream, output: OutputStream): Long {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            output.write(buffer, 0, read)
+            total += read
+        }
+        output.flush()
+        return total
+    }
+
+    private fun copyPathsDirectly(
+        items: List<Map<String, Any?>>,
+        rawTargetDir: String
+    ): List<String> {
+        if (items.isEmpty() || rawTargetDir.isBlank()) return emptyList()
+        val (targetDir, normalizedRelPath) = resolveTargetDirAndRelPath(rawTargetDir) ?: return emptyList()
+        val hasFullStorage = hasFullStorageAccess()
+        val copiedPaths = mutableListOf<String>()
+
+        for (entry in items) {
+            val id = entry["id"]?.toString()
+            val isVideo = entry["isVideo"] as? Boolean ?: false
+            val rawPath = entry["path"]?.toString()
+            val titleHint = entry["title"]?.toString()
+            val sourcePath = if (!rawPath.isNullOrBlank() && File(rawPath).exists()) {
+                rawPath
+            } else if (!id.isNullOrBlank()) {
+                resolveMediaStoreFilePath(id, isVideo)
+            } else {
+                null
+            }
+            val sourceFile = sourcePath?.let { File(it) }
+            val numericId = id?.toLongOrNull()
+            val sourceUri = numericId?.let {
+                val baseUri = if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                ContentUris.withAppendedId(baseUri, it)
+            }
+
+            val baseName = when {
+                !titleHint.isNullOrBlank() -> titleHint
+                sourceFile != null -> sourceFile.name
+                else -> "copy_${System.currentTimeMillis()}.${if (isVideo) "mp4" else "jpg"}"
+            }
+            val destFile = uniqueDestinationFile(targetDir, baseName)
+            var copiedPath: String? = null
+
+            // Path 1: direct File copy when full storage access & readable source exist
+            if (hasFullStorage && sourceFile != null && sourceFile.exists() && sourceFile.canRead()) {
+                var bytesCopied = 0L
+                try {
+                    FileInputStream(sourceFile).use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            bytesCopied = streamCopyAndFlush(input, output)
+                        }
+                    }
+                    if (bytesCopied > 0 && destFile.exists() && destFile.length() > 0) {
+                        copiedPath = destFile.absolutePath
+                    } else if (destFile.exists()) {
+                        destFile.delete()
+                    }
+                } catch (_: Exception) {
+                    if (destFile.exists()) {
+                        destFile.delete()
+                    }
+                }
+            }
+
+            // Path 2: Scoped Storage MediaStore insert with verified non-zero byte transfer
+            if (copiedPath == null) {
+                val ext = destFile.extension.lowercase()
+                val detectedMime = if (ext.isNotEmpty()) {
+                    MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                } else {
+                    null
+                }
+                val mimeType = detectedMime ?: if (isVideo) "video/mp4" else "image/jpeg"
+                val collection = if (isVideo) {
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                } else {
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, destFile.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        if (!normalizedRelPath.isNullOrBlank()) {
+                            put(MediaStore.MediaColumns.RELATIVE_PATH, normalizedRelPath)
+                        }
+                        put(MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                }
+                var insertedUri: Uri? = null
+                var bytesCopied = 0L
+                try {
+                    insertedUri = contentResolver.insert(collection, values)
+                    if (insertedUri != null) {
+                        val inputStream: InputStream? = when {
+                            sourceFile != null && sourceFile.exists() && sourceFile.canRead() ->
+                                FileInputStream(sourceFile)
+                            sourceUri != null -> contentResolver.openInputStream(sourceUri)
+                            else -> null
+                        }
+                        if (inputStream != null) {
+                            inputStream.use { input ->
+                                contentResolver.openOutputStream(insertedUri)?.use { output ->
+                                    bytesCopied = streamCopyAndFlush(input, output)
+                                }
+                            }
+                        }
+                        if (bytesCopied > 0) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val clearPending = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                                }
+                                contentResolver.update(insertedUri, clearPending, null, null)
+                            }
+                            copiedPath = destFile.absolutePath
+                        } else {
+                            contentResolver.delete(insertedUri, null, null)
+                            if (destFile.exists()) destFile.delete()
+                        }
+                    }
+                } catch (_: Exception) {
+                    if (insertedUri != null) {
+                        try {
+                            contentResolver.delete(insertedUri, null, null)
+                        } catch (_: Exception) {}
+                    }
+                    if (destFile.exists()) {
+                        destFile.delete()
+                    }
+                }
+            }
+
+            if (!copiedPath.isNullOrBlank()) {
+                copiedPaths.add(copiedPath)
+            }
+        }
+
+        if (copiedPaths.isNotEmpty()) {
+            MediaScannerConnection.scanFile(
+                this,
+                copiedPaths.toTypedArray(),
+                null,
+                null
+            )
+        }
+        return copiedPaths
+    }
+
+    private fun movePathsDirectly(items: List<Map<String, Any?>>, rawTargetDir: String): Int {
+        val canManageMedia = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            MediaStore.canManageMedia(this)
+        val hasFullStorage = hasFullStorageAccess()
+        if ((!canManageMedia && !hasFullStorage) || items.isEmpty() || rawTargetDir.isBlank()) {
+            return 0
+        }
+        val trimmedTarget = rawTargetDir.trim()
+        val extRoot = Environment.getExternalStorageDirectory()
+        val extRootPath = extRoot?.absolutePath?.trimEnd('/') ?: ""
+        val targetDir = if (trimmedTarget.startsWith("/")) {
+            File(trimmedTarget)
+        } else {
+            if (extRoot == null) return 0
+            val cleanRel = trimmedTarget.trim('/')
+            if (cleanRel.isEmpty()) extRoot else File(extRoot, cleanRel)
+        }
+        val normalizedRelPath: String? = run {
+            val rawRel = if (trimmedTarget.startsWith("/")) {
+                if (extRootPath.isNotEmpty() && trimmedTarget.startsWith("$extRootPath/")) {
+                    trimmedTarget.removePrefix("$extRootPath/").trim('/')
+                } else {
+                    null
+                }
+            } else {
+                trimmedTarget.trim('/')
+            }
+            if (rawRel.isNullOrEmpty()) null else "$rawRel/"
+        }
+        if (!targetDir.exists()) {
+            targetDir.mkdirs()
+        }
+        if (!targetDir.exists() || !targetDir.isDirectory) return 0
+
+        val targetCanonical = try {
+            targetDir.canonicalPath
+        } catch (_: Exception) {
+            targetDir.absolutePath
+        }
+        var moved = 0
+        val pathsToScan = mutableListOf<String>()
+
+        for (entry in items) {
+            val id = entry["id"]?.toString()
+            val isVideo = entry["isVideo"] as? Boolean ?: false
+
+            // Fast zero-prompt MediaStore move when MANAGE_MEDIA is granted on Android 12+
+            if (canManageMedia && !id.isNullOrBlank() && !normalizedRelPath.isNullOrBlank()) {
+                val numericId = id.toLongOrNull()
+                if (numericId != null) {
+                    val baseUri = if (isVideo) {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    } else {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    val uri = ContentUris.withAppendedId(baseUri, numericId)
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, normalizedRelPath)
+                    }
+                    val updated = try {
+                        contentResolver.update(uri, values, null, null)
+                    } catch (_: Exception) {
+                        0
+                    }
+                    if (updated > 0) {
+                        resolvedAssetPathCache.remove(id)
+                        moved++
+                        continue
+                    }
+                }
+            }
+
+            if (!hasFullStorage) continue
+            val providedPath = entry["path"]?.toString()
+            val sourcePath = if (!providedPath.isNullOrBlank() && File(providedPath).exists()) {
+                providedPath
+            } else if (!id.isNullOrBlank()) {
+                resolveMediaStoreFilePath(id, isVideo)
+            } else {
+                null
+            }
+            if (sourcePath.isNullOrBlank()) continue
+            val sourceFile = File(sourcePath)
+            if (!sourceFile.exists() || !sourceFile.isFile) continue
+
+            val parentCanonical = try {
+                sourceFile.parentFile?.canonicalPath
+            } catch (_: Exception) {
+                sourceFile.parentFile?.absolutePath
+            }
+            if (parentCanonical == targetCanonical) {
+                moved++
+                continue
+            }
+
+            var destFile = File(targetDir, sourceFile.name)
+            if (destFile.exists()) {
+                val baseName = sourceFile.nameWithoutExtension
+                val ext = sourceFile.extension
+                var suffix = 1
+                while (destFile.exists()) {
+                    val candidateName = if (ext.isNotEmpty()) {
+                        "${baseName}_$suffix.$ext"
+                    } else {
+                        "${baseName}_$suffix"
+                    }
+                    destFile = File(targetDir, candidateName)
+                    suffix++
+                }
+            }
+
+            val origModified = sourceFile.lastModified()
+            var succeeded = sourceFile.renameTo(destFile)
+            if (!succeeded) {
+                try {
+                    sourceFile.inputStream().use { input ->
+                        FileOutputStream(destFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                    if (destFile.exists() && destFile.length() == sourceFile.length()) {
+                        if (origModified > 0L) destFile.setLastModified(origModified)
+                        sourceFile.delete()
+                        succeeded = true
+                    } else {
+                        destFile.delete()
+                    }
+                } catch (_: Exception) {
+                    if (destFile.exists() && sourceFile.exists()) {
+                        destFile.delete()
+                    }
+                }
+            } else if (origModified > 0L && destFile.lastModified() <= 0L) {
+                destFile.setLastModified(origModified)
+            }
+
+            if (succeeded) {
+                moved++
+                if (!id.isNullOrBlank()) {
+                    resolvedAssetPathCache[id] = destFile.absolutePath
+                }
+                pathsToScan.add(sourceFile.absolutePath)
+                pathsToScan.add(destFile.absolutePath)
+            }
+        }
+
+        if (pathsToScan.isNotEmpty()) {
+            MediaScannerConnection.scanFile(
+                this,
+                pathsToScan.toTypedArray(),
+                null,
+                null
+            )
+        }
+        return moved
+    }
+
+    private fun renameMediaFile(
+        id: String?,
+        isVideo: Boolean,
+        providedOldPath: String?,
+        rawNewFileName: String
+    ): Boolean {
+        val newFileName = rawNewFileName.trim()
+        if (newFileName.isEmpty() || newFileName.contains("/") || newFileName.contains("\\")) {
+            return false
+        }
+        val sourcePath = if (!providedOldPath.isNullOrBlank() && File(providedOldPath).exists()) {
+            providedOldPath
+        } else if (!id.isNullOrBlank()) {
+            resolveMediaStoreFilePath(id, isVideo)
+        } else {
+            null
+        }
+        val sourceFile = sourcePath?.let { File(it) }
+        val parentDir = sourceFile?.parentFile
+        val destFile = if (parentDir != null) File(parentDir, newFileName) else null
+        if (sourceFile != null && destFile != null && sourceFile.absolutePath == destFile.absolutePath) {
+            return true
+        }
+        if (destFile != null && destFile.exists()) {
+            return false
+        }
+
+        var renamedViaMediaStore = false
+        val numericId = id?.toLongOrNull()
+        if (numericId != null) {
+            val baseUri = if (isVideo) {
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            } else {
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            }
+            val uri = ContentUris.withAppendedId(baseUri, numericId)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
+            }
+            renamedViaMediaStore = try {
+                contentResolver.update(uri, values, null, null) > 0
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        var renamedOnDisk = false
+        if (sourceFile != null && destFile != null && sourceFile.exists()) {
+            val origModified = sourceFile.lastModified()
+            renamedOnDisk = sourceFile.renameTo(destFile)
+            if (renamedOnDisk && origModified > 0L && destFile.lastModified() <= 0L) {
+                destFile.setLastModified(origModified)
+            }
+        } else if (renamedViaMediaStore && destFile != null && destFile.exists()) {
+            renamedOnDisk = true
+        }
+
+        if (!renamedOnDisk && !renamedViaMediaStore) {
+            return false
+        }
+
+        if (!id.isNullOrBlank()) {
+            if (destFile != null && destFile.exists()) {
+                resolvedAssetPathCache[id] = destFile.absolutePath
+            } else {
+                resolvedAssetPathCache.remove(id)
+            }
+        }
+
+        val scanPaths = mutableListOf<String>()
+        if (sourceFile != null) scanPaths.add(sourceFile.absolutePath)
+        if (destFile != null) scanPaths.add(destFile.absolutePath)
+        if (scanPaths.isNotEmpty()) {
+            val latch = java.util.concurrent.CountDownLatch(scanPaths.size)
+            MediaScannerConnection.scanFile(
+                this,
+                scanPaths.toTypedArray(),
+                null
+            ) { _, _ -> latch.countDown() }
+            try {
+                latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+            }
+        }
+        return true
     }
 
     private fun shareFiles(paths: List<String>) {
@@ -673,6 +1461,150 @@ class MainActivity : FlutterActivity() {
             true
         } catch (_: Exception) {
             false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveMediaStoreFilePath(
+        id: String,
+        isVideo: Boolean,
+        includeTrashed: Boolean = false
+    ): String? {
+        resolvedAssetPathCache[id]?.let { cached ->
+            if (File(cached).exists()) return cached
+            resolvedAssetPathCache.remove(id)
+        }
+        val numericId = id.toLongOrNull() ?: return null
+        val candidates = listOf(
+            ContentUris.withAppendedId(
+                if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                numericId
+            ),
+            ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), numericId)
+        )
+        val args = if (includeTrashed) includeTrashedArgs() else null
+        for (uri in candidates) {
+            val resolved = try {
+                val cursor = if (includeTrashed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), args, null)
+                } else {
+                    contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                }
+                cursor?.use { c ->
+                    if (c.moveToFirst()) {
+                        val path = c.getString(0)
+                        if (!path.isNullOrEmpty() && File(path).exists()) path else null
+                    } else {
+                        null
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (resolved != null) {
+                resolvedAssetPathCache[id] = resolved
+                return resolved
+            }
+        }
+        return null
+    }
+
+    private fun decodeDirectFileThumbnail(file: File, width: Int, height: Int): Bitmap? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val srcW = info.size.width.coerceAtLeast(1)
+                    val srcH = info.size.height.coerceAtLeast(1)
+                    val scale = maxOf(width.toFloat() / srcW, height.toFloat() / srcH).coerceAtMost(1f)
+                    val targetW = (srcW * scale).roundToInt().coerceAtLeast(1)
+                    val targetH = (srcH * scale).roundToInt().coerceAtLeast(1)
+                    decoder.setTargetSize(targetW, targetH)
+                }
+            } else {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+                var sample = 1
+                while ((opts.outWidth / sample) >= width * 2 && (opts.outHeight / sample) >= height * 2) {
+                    sample *= 2
+                }
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = sample }
+                )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun generateNativeThumbnail(
+        id: String,
+        isVideo: Boolean,
+        width: Int,
+        height: Int,
+        key: String,
+        outFile: File
+    ): String? {
+        if (outFile.exists() && outFile.length() > 0L) return outFile.absolutePath
+        val numericId = id.toLongOrNull() ?: return null
+        val signal = CancellationSignal()
+        activeThumbSignals[key] = signal
+        return try {
+            var bitmap: Bitmap? = null
+            if (!isVideo && hasFullStorageAccess()) {
+                val directPath = resolveMediaStoreFilePath(id, false)
+                if (directPath != null && !signal.isCanceled) {
+                    bitmap = decodeDirectFileThumbnail(File(directPath), width, height)
+                }
+            }
+            if (bitmap == null && !signal.isCanceled) {
+                bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val baseUri = if (isVideo) {
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                    } else {
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                    }
+                    val uri = ContentUris.withAppendedId(baseUri, numericId)
+                    contentResolver.loadThumbnail(uri, Size(width, height), signal)
+                } else {
+                @Suppress("DEPRECATION")
+                if (isVideo) {
+                    MediaStore.Video.Thumbnails.getThumbnail(
+                        contentResolver,
+                        numericId,
+                        MediaStore.Video.Thumbnails.MINI_KIND,
+                        null
+                    )
+                } else {
+                    MediaStore.Images.Thumbnails.getThumbnail(
+                        contentResolver,
+                        numericId,
+                        MediaStore.Images.Thumbnails.MINI_KIND,
+                        null
+                    )
+                }
+            }
+            }
+            if (bitmap == null || signal.isCanceled) {
+                bitmap?.recycle()
+                return null
+            }
+            val tmpFile = File(outFile.parentFile, "${outFile.name}.tmp")
+            FileOutputStream(tmpFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 78, out)
+            }
+            bitmap.recycle()
+            if (!tmpFile.renameTo(outFile)) {
+                tmpFile.copyTo(outFile, overwrite = true)
+                tmpFile.delete()
+            }
+            if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            activeThumbSignals.remove(key, signal)
         }
     }
 }

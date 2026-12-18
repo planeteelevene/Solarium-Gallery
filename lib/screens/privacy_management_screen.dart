@@ -389,7 +389,9 @@ class _ExcludedFolderCard extends StatelessWidget {
       palette: palette,
       leading: const Icon(Icons.folder_off_rounded, color: Colors.white),
       title: folder.name,
-      subtitle: '${folder.path}\n${folder.mediaCount} media files',
+      subtitle: folder.mediaCount > 0
+          ? '${folder.path}\n${folder.mediaCount} media files'
+          : folder.path,
       actions: [
         _PillButton(label: 'Include', palette: palette, onTap: onRestore),
       ],
