@@ -167,7 +167,9 @@ class _SlideshowSetupSheetState extends State<_SlideshowSetupSheet> {
     selectedColor: widget.palette.accentPill,
     backgroundColor: widget.palette.pill,
     labelStyle: TextStyle(
-      color: selected ? Colors.white : widget.palette.textPrimary,
+      color: selected
+          ? widget.palette.accentPillText
+          : widget.palette.textPrimary,
       fontWeight: FontWeight.w700,
     ),
   );

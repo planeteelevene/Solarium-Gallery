@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../theme/solarium_theme.dart';
 import 'selection_bars.dart';
@@ -97,7 +98,7 @@ class _SolariumFloatingNavBarState extends State<SolariumFloatingNavBar> {
                 _FloatingActionButton(
                   palette: widget.palette,
                   icon: Icons.settings_rounded,
-                  tooltip: 'Settings',
+                  tooltip: SolariumStrings.tx('Settings'),
                   kind: NavIconMotionKind.settings,
                   onTap: widget.onOpenSettings,
                 ),
@@ -109,7 +110,7 @@ class _SolariumFloatingNavBarState extends State<SolariumFloatingNavBar> {
             _FloatingActionButton(
               palette: widget.palette,
               icon: Icons.menu_open_rounded,
-              tooltip: 'More options',
+              tooltip: SolariumStrings.tx('More options'),
               kind: NavIconMotionKind.more,
               onTap: widget.onOpenSidebar!,
             )
@@ -125,25 +126,25 @@ class _SolariumFloatingNavBarState extends State<SolariumFloatingNavBar> {
       MainNavTab.trash => (
         Icons.delete_outline_rounded,
         Icons.delete_rounded,
-        'Trash',
+        SolariumStrings.tr('trash'),
         NavIconMotionKind.trash,
       ),
       MainNavTab.highlights => (
         Icons.auto_awesome_outlined,
         Icons.auto_awesome_rounded,
-        'Highlights',
+        SolariumStrings.tr('highlights'),
         NavIconMotionKind.sparkle,
       ),
       MainNavTab.explore => (
         Icons.public_rounded,
         Icons.public_rounded,
-        'Explore',
+        SolariumStrings.tr('explore'),
         NavIconMotionKind.planet,
       ),
       MainNavTab.favourites => (
         Icons.favorite_border_rounded,
         Icons.favorite_rounded,
-        'Favourites',
+        SolariumStrings.tr('favourites'),
         NavIconMotionKind.heart,
       ),
       MainNavTab.vault => (
@@ -266,8 +267,8 @@ class _FloatingActionButtonState extends State<_FloatingActionButton> {
                 kind: widget.kind,
                 icon: widget.icon,
                 color: widget.selected
-                    ? Colors.white
-                    : widget.palette.textPrimary,
+                    ? widget.palette.accentPillText
+                    : widget.palette.textSecondary,
                 size: _FloatingActionButton.iconSize,
                 isActive: widget.selected,
                 animationToken: _animationToken,

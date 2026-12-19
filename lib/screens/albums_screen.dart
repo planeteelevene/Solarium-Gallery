@@ -688,10 +688,16 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       controller: ctrl,
       palette: palette,
       onOpenSettings: () => _openSettings(),
-      onOpenStorageInsights: () =>
-          _openSettings(initialFocusSection: 'Storage Insights'),
-      onOpenBackupRestore: () =>
-          _openSettings(initialFocusSection: 'Backup & Restore'),
+      onOpenStorageInsights: () => showStorageInsightsDialog(
+        context: context,
+        controller: ctrl,
+        palette: palette,
+      ),
+      onOpenBackupRestore: () => showBackupRestoreSheet(
+        context: context,
+        controller: ctrl,
+        palette: palette,
+      ),
     );
   }
 
@@ -2106,6 +2112,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       color: palette.accentSoftText,
       onRefresh: ctrl.loadDeviceMedia,
       child: Listener(
+        behavior: HitTestBehavior.translucent,
         onPointerDown: (e) {
           _albumPointers[e.pointer] = e.position;
           _latestAlbums = albums;
@@ -2326,7 +2333,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    'Albums',
+                                    SolariumStrings.tr('albums'),
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: palette.textPrimary,
@@ -2381,7 +2388,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                         children: [
                           Expanded(
                             child: _FilterPill(
-                              label: 'All',
+                              label: SolariumStrings.tr('all'),
                               selected: ctrl.albumFilter == AlbumFilter.all,
                               palette: palette,
                               onTap: () => ctrl.setAlbumFilter(AlbumFilter.all),
@@ -2390,7 +2397,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                           const SizedBox(width: 3),
                           Expanded(
                             child: _FilterPill(
-                              label: 'Photo albums',
+                              label: SolariumStrings.tr('photo_albums'),
                               selected:
                                   ctrl.albumFilter == AlbumFilter.photoAlbums,
                               palette: palette,
@@ -2401,7 +2408,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                           const SizedBox(width: 3),
                           Expanded(
                             child: _FilterPill(
-                              label: 'Video albums',
+                              label: SolariumStrings.tr('video_albums'),
                               selected:
                                   ctrl.albumFilter == AlbumFilter.videoAlbums,
                               palette: palette,
@@ -2447,7 +2454,9 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                         fontWeight: FontWeight.w600,
                                       ),
                                       decoration: InputDecoration(
-                                        hintText: 'Search folders, images, GIFs, videos...',
+                                        hintText: SolariumStrings.tr(
+                                          'search_albums_hint',
+                                        ),
                                         hintStyle: TextStyle(
                                           color: palette.textSecondary,
                                         ),
@@ -2768,7 +2777,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                 FilledButton(
                                   style: FilledButton.styleFrom(
                                     backgroundColor: palette.accentPill,
-                                    foregroundColor: Colors.white,
+                                    foregroundColor: palette.accentPillText,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(20),
                                     ),
@@ -2816,7 +2825,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       child: Text(
                         ctrl.loadError != null
                             ? 'Unable to load device media'
-                            : 'No albums found on this device',
+                            : SolariumStrings.tr('no_albums'),
                         style: TextStyle(
                           color: palette.textSecondary,
                           fontWeight: FontWeight.w600,
@@ -3322,7 +3331,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
           Row(
             children: [
               Text(
-                'Favourites',
+                SolariumStrings.tr('favourites'),
                 style: TextStyle(
                   color: palette.textPrimary,
                   fontSize: 21,
@@ -4132,10 +4141,17 @@ class _NestedAlbumScreen extends StatefulWidget {
 class _NestedAlbumScreenState extends State<_NestedAlbumScreen> {
   final Set<String> _selectedIds = <String>{};
   bool _selectionMode = false;
-  int _cols = 2;
+  late int _cols;
   int _pinchBaseCols = 2;
   double? _pinchStart;
   final Map<int, Offset> _pinchPointers = <int, Offset>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _cols = widget.controller.albumGridColumns.clamp(1, 10);
+    _pinchBaseCols = _cols;
+  }
 
   void _pinchChanged() {
     if (_pinchPointers.length == 2) {
@@ -4149,7 +4165,7 @@ class _NestedAlbumScreenState extends State<_NestedAlbumScreen> {
       }
       final next = (_pinchBaseCols / (dist / _pinchStart!)).round().clamp(
         1,
-        6,
+        10,
       );
       if (next != _cols) {
         HapticFeedback.selectionClick();
@@ -4345,6 +4361,7 @@ class _NestedAlbumScreenState extends State<_NestedAlbumScreen> {
                                 ),
                               )
                             : Listener(
+                                behavior: HitTestBehavior.translucent,
                                 onPointerDown: (e) {
                                   _pinchPointers[e.pointer] = e.position;
                                   _pinchStart = null;
@@ -4714,8 +4731,8 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
                         'Group into ${widget.album.title}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: widget.palette.accentPillText,
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
                         ),
@@ -4873,7 +4890,7 @@ class _HeaderIconChip extends StatelessWidget {
           child: Icon(
             icon,
             size: 18,
-            color: isAccent ? Colors.white : palette.textPrimary,
+            color: isAccent ? palette.accentPillText : palette.textPrimary,
           ),
         ),
       ),
@@ -4912,7 +4929,7 @@ class _FilterPill extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            color: selected ? Colors.white : palette.textPrimary,
+            color: selected ? palette.accentPillText : palette.textPrimary,
             fontSize: selected ? 13.5 : 13,
             fontWeight: FontWeight.w700,
           ),

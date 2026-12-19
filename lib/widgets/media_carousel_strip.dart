@@ -112,8 +112,8 @@ class _MediaCarouselStripState extends State<MediaCarouselStrip> {
   void _warmNearby(int centerIndex) {
     if (centerIndex == _lastWarmedIndex || widget.items.isEmpty) return;
     _lastWarmedIndex = centerIndex;
-    final start = math.max(0, centerIndex - 6);
-    final end = math.min(widget.items.length - 1, centerIndex + 6);
+    final start = math.max(0, centerIndex - 14);
+    final end = math.min(widget.items.length - 1, centerIndex + 14);
     final assets = <AssetEntity>[];
     for (var index = start; index <= end; index++) {
       final asset = widget.items[index].assetEntity;
@@ -134,6 +134,9 @@ class _MediaCarouselStripState extends State<MediaCarouselStrip> {
     super.didUpdateWidget(oldWidget);
     if (!_isDragging) {
       _localScrub = widget.scrubPosition;
+      if (widget.scrubPosition.round() != oldWidget.scrubPosition.round()) {
+        _warmNearby(widget.scrubPosition.round());
+      }
     }
   }
 

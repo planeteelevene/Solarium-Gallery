@@ -124,11 +124,7 @@ class _AnimatedNavIconState extends State<AnimatedNavIcon>
   Widget _buildGlyph(double value) {
     if (widget.kind == NavIconMotionKind.search) return _buildGlyphRaw(value);
     final shake = math.sin(value * math.pi * 10) * (1 - value);
-    final g = switch (widget.kind) {
-      NavIconMotionKind.folder =>
-        Transform.scale(scale: 0.75, child: _buildGlyphRaw(1.0)),
-      _ => _buildGlyphRaw(1.0),
-    };
+    final g = _buildGlyphRaw(1.0);
     return Transform.rotate(angle: 0.16 * shake, child: g);
   }
 

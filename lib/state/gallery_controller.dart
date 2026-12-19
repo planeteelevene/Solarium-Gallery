@@ -1350,7 +1350,7 @@ class GalleryController extends ChangeNotifier {
           relativePath: album.relativePath ?? cached?.relativePath,
           coverOverridePath: isLocked ? overridePath : null,
           cachedCoverPath: isLocked
-              ? (overridePath ?? cached?.cachedCoverPath)
+              ? overridePath
               : cached?.cachedCoverPath,
           customCoverAssetId: isLocked ? savedCoverId : null,
         ),
@@ -2759,7 +2759,13 @@ class GalleryController extends ChangeNotifier {
   }
 
   int _snapshotWriteEpoch = 0;
+  final Map<String, int> _coverWriteTokens = <String, int>{};
 
+  int _nextCoverToken(String albumId) =>
+      _coverWriteTokens[albumId] = ++_snapshotWriteEpoch;
+
+  bool _coverWriteStale(String albumId, int token) =>
+      _coverWriteTokens[albumId] != token;
   String _safeCoverFileKey(String raw) =>
       raw.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
 
@@ -2768,6 +2774,7 @@ class GalleryController extends ChangeNotifier {
     final prefs = _preferences;
     final prefId = prefs?.getString('cover.$albumId');
     final prefPath = prefs?.getString('cover.path.$albumId');
+    final prefVerified = prefs?.getString('cover.verified.$albumId');
     final prefLocked = prefs?.getBool('cover.lock.$albumId');
     final coverId = (prefId != null && prefId.isNotEmpty)
         ? prefId
@@ -2777,6 +2784,11 @@ class GalleryController extends ChangeNotifier {
     final overridePath = (prefPath != null && prefPath.isNotEmpty)
         ? prefPath
         : fallback?.coverOverridePath;
+    // A saved cover file is only trusted once it was written from the real
+    // chosen photo; older builds could save the album's default photo here.
+    final trustedOverridePath = prefs == null || prefVerified == coverId
+        ? overridePath
+        : null;
     final isLocked =
         prefLocked ??
         (fallback?.isCustomCoverLocked ?? false) ||
@@ -2788,7 +2800,7 @@ class GalleryController extends ChangeNotifier {
     return (
       isLocked: isLocked,
       coverId: isLocked ? coverId : null,
-      overridePath: isLocked ? overridePath : null,
+      overridePath: isLocked ? trustedOverridePath : null,
     );
   }
 
@@ -2839,7 +2851,7 @@ class GalleryController extends ChangeNotifier {
   }
 
   void changeAlbumCover(String albumId, MediaItem cover) {
-    final epoch = ++_snapshotWriteEpoch;
+    final epoch = _nextCoverToken(albumId);
     _pendingMissingLockedCovers.remove(albumId);
     _lockedCoverItems[cover.id] = cover;
     if (cover.assetEntity != null) {
@@ -2883,7 +2895,7 @@ class GalleryController extends ChangeNotifier {
   ) async {
     try {
       final support = await getApplicationSupportDirectory();
-      if (_snapshotWriteEpoch != epoch) return;
+      if (_coverWriteStale(albumId, epoch)) return;
       final customDir = Directory('${support.path}/custom_covers');
       await customDir.create(recursive: true);
       final asset = cover.assetEntity ?? _lockedCoverAssets[cover.id];
@@ -2893,7 +2905,7 @@ class GalleryController extends ChangeNotifier {
           const ThumbnailSize.square(360),
           quality: 90,
         );
-        if (_snapshotWriteEpoch != epoch) return;
+        if (_coverWriteStale(albumId, epoch)) return;
         if (bytes != null) {
           final safeAlbumKey = _safeCoverFileKey(albumId);
           final safeCoverKey = _safeCoverFileKey(cover.id);
@@ -2904,9 +2916,10 @@ class GalleryController extends ChangeNotifier {
           _cleanupOldCustomCoverFiles(customDir, safeAlbumKey, coverPath);
         }
       }
-      if (_snapshotWriteEpoch != epoch) return;
+      if (_coverWriteStale(albumId, epoch)) return;
       if (coverPath != null) {
         await _preferences?.setString('cover.path.$albumId', coverPath);
+        await _preferences?.setString('cover.verified.$albumId', cover.id);
         final idx = _albums.indexWhere((a) => a.id == albumId);
         if (idx != -1 && _albums[idx].customCoverAssetId == cover.id) {
           final previousCached = _albums[idx].cachedCoverPath;
@@ -2951,7 +2964,7 @@ class GalleryController extends ChangeNotifier {
             break;
           }
         }
-        if (_snapshotWriteEpoch != epoch) return;
+        if (_coverWriteStale(albumId, epoch)) return;
         await cacheFile.writeAsString(jsonEncode(decoded), flush: true);
       }
       _safeNotify();
@@ -2963,9 +2976,10 @@ class GalleryController extends ChangeNotifier {
   }
 
   void resetAlbumCover(String albumId) {
-    ++_snapshotWriteEpoch;
+    _nextCoverToken(albumId);
     _pendingMissingLockedCovers.remove(albumId);
     final previousPath = _preferences?.getString('cover.path.$albumId');
+    _preferences?.remove('cover.verified.$albumId');
     _preferences?.remove('cover.$albumId');
     _preferences?.remove('cover.lock.$albumId');
     _preferences?.remove('cover.path.$albumId');
@@ -3059,9 +3073,11 @@ class GalleryController extends ChangeNotifier {
               _albums[idx] = current.copyWith(coverAsset: entity);
               changed = true;
             }
-            final overridePath =
-                current.coverOverridePath ?? current.cachedCoverPath;
-            if (overridePath == null || !File(overridePath).existsSync()) {
+            final overridePath = current.coverOverridePath;
+            if (overridePath == null ||
+                !File(overridePath).existsSync() ||
+                _preferences?.getString('cover.verified.${album.id}') !=
+                    coverId) {
               final mediaItem =
                   current.customCover ??
                   _lockedCoverItems[coverId] ??
@@ -3080,13 +3096,13 @@ class GalleryController extends ChangeNotifier {
                 _persistSingleAlbumCover(
                   album.id,
                   mediaItem,
-                  ++_snapshotWriteEpoch,
+                  _nextCoverToken(album.id),
                 ),
               );
             }
           }
         } else {
-          final overridePath = album.coverOverridePath ?? album.cachedCoverPath;
+          final overridePath = album.coverOverridePath;
           final localReadable =
               overridePath != null && File(overridePath).existsSync();
           if (!localReadable || !existsOnDevice) {
@@ -4299,16 +4315,48 @@ class GalleryController extends ChangeNotifier {
       final pickedPath = result?['path'] as String?;
       final name = result?['name'] as String?;
       if (pickedPath == null || name == null) return false;
+      final normalizedName = name.trim();
       final bytes = await File(pickedPath).readAsBytes();
       final supportDir = await getApplicationSupportDirectory();
       final fontsDir = Directory('${supportDir.path}/fonts');
       if (!await fontsDir.exists()) {
         await fontsDir.create(recursive: true);
       }
-      final persistedPath = '${fontsDir.path}/$name';
-      await File(persistedPath).writeAsBytes(bytes, flush: true);
 
-      final family = SolariumTheme.fontFamilyFor('Custom: $name');
+      // Check if the exact same font is already stored (by name, path, or bytes).
+      Map<String, String>? existingMatch;
+      for (final entry in _importedFonts) {
+        final entryName = (entry['name'] ?? '').trim();
+        final entryPath = entry['path'] ?? '';
+        if (entryName.toLowerCase() == normalizedName.toLowerCase() ||
+            entryPath == '${fontsDir.path}/$normalizedName') {
+          existingMatch = entry;
+          break;
+        }
+        if (entryPath.isNotEmpty) {
+          final existingFile = File(entryPath);
+          if (await existingFile.exists() &&
+              await existingFile.length() == bytes.length) {
+            final existingBytes = await existingFile.readAsBytes();
+            if (listEquals(existingBytes, bytes)) {
+              existingMatch = entry;
+              break;
+            }
+          }
+        }
+      }
+
+      final effectiveName = existingMatch != null
+          ? (existingMatch['name'] ?? normalizedName)
+          : normalizedName;
+      final persistedPath = existingMatch != null
+          ? (existingMatch['path'] ?? '${fontsDir.path}/$effectiveName')
+          : '${fontsDir.path}/$effectiveName';
+      if (existingMatch == null) {
+        await File(persistedPath).writeAsBytes(bytes, flush: true);
+      }
+
+      final family = SolariumTheme.fontFamilyFor('Custom: $effectiveName');
       if (family == null) return false;
       final data = ByteData.sublistView(Uint8List.fromList(bytes));
       final loader = FontLoader(family)..addFont(Future.value(data));
@@ -4316,23 +4364,25 @@ class GalleryController extends ChangeNotifier {
       _loadedFontFamilies.add(family);
 
       _settings = _settings.copyWith(
-        appFont: 'Custom: $name',
-        customFontName: name,
+        appFont: 'Custom: $effectiveName',
+        customFontName: effectiveName,
         customFontPath: persistedPath,
       );
-      await _preferences?.setString('settings.appFont', 'Custom: $name');
-      await _preferences?.setString('settings.customFontName', name);
+      await _preferences?.setString(
+        'settings.appFont',
+        'Custom: $effectiveName',
+      );
+      await _preferences?.setString('settings.customFontName', effectiveName);
       await _preferences?.setString('settings.customFontPath', persistedPath);
-      _importedFonts.removeWhere(
-        (entry) => entry['name'] == name || entry['path'] == persistedPath,
-      );
-      _importedFonts.add({'name': name, 'path': persistedPath});
-      await _preferences?.setStringList(
-        'settings.importedFonts',
-        _importedFonts
-            .map((entry) => '${entry['name']}\t${entry['path']}')
-            .toList(),
-      );
+      if (existingMatch == null) {
+        _importedFonts.add({'name': effectiveName, 'path': persistedPath});
+        await _preferences?.setStringList(
+          'settings.importedFonts',
+          _importedFonts
+              .map((entry) => '${entry['name']}\t${entry['path']}')
+              .toList(),
+        );
+      }
       notifyListeners();
       return true;
     } catch (_) {
@@ -4624,17 +4674,45 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const String _backupFileName = 'solarium_gallery_backup.json';
+  static const String _legacyBackupFileName = 'solarium_settings_backup.json';
+
+  /// Writes the single backup file, replacing any previous one (including
+  /// older timestamped copies and the legacy settings-only file).
+  Future<File> _writeSingleBackup(Directory dir, String payload) async {
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final target = File('${dir.path}/$_backupFileName');
+    final tmp = File('${dir.path}/$_backupFileName.tmp');
+    await tmp.writeAsString(payload, flush: true);
+    if (await target.exists()) await target.delete();
+    await tmp.rename(target.path);
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        final isOldCopy =
+            name == _legacyBackupFileName ||
+            (name.startsWith('solarium_gallery_backup_') &&
+                name.endsWith('.json'));
+        if (isOldCopy) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    return target;
+  }
+
   Future<String?> saveSettingsBackupFile({String? folderPath}) async {
     try {
       final custom = (folderPath ?? _settings.autoCopyFolder)?.trim();
       final dir = (custom != null && custom.isNotEmpty)
           ? Directory(custom)
           : await getDesignatedSolariumFolder();
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-      final file = File('${dir.path}/solarium_settings_backup.json');
-      await file.writeAsString(exportSettingsJson(), flush: true);
+      final file = await _writeSingleBackup(dir, exportSettingsJson());
       return file.path;
     } catch (_) {
       return null;
@@ -4650,30 +4728,8 @@ class GalleryController extends ChangeNotifier {
       final dir = (custom != null && custom.isNotEmpty)
           ? Directory(custom)
           : await getDesignatedSolariumFolder();
-      if (!await dir.exists()) {
-        await dir.create(recursive: true);
-      }
-      final now = DateTime.now();
-      final stamp =
-          '${now.year.toString().padLeft(4, '0')}-'
-          '${now.month.toString().padLeft(2, '0')}-'
-          '${now.day.toString().padLeft(2, '0')}_'
-          '${now.hour.toString().padLeft(2, '0')}-'
-          '${now.minute.toString().padLeft(2, '0')}-'
-          '${now.second.toString().padLeft(2, '0')}';
-      final name = (fileName != null && fileName.trim().isNotEmpty)
-          ? (fileName.trim().endsWith('.json')
-                ? fileName.trim()
-                : '${fileName.trim()}.json')
-          : 'solarium_gallery_backup_$stamp.json';
-      final jsonPayload = exportSettingsJson();
-      final exportFile = File('${dir.path}/$name');
-      await exportFile.writeAsString(jsonPayload, flush: true);
-      final latestFile = File('${dir.path}/solarium_settings_backup.json');
-      if (latestFile.path != exportFile.path) {
-        await latestFile.writeAsString(jsonPayload, flush: true);
-      }
-      return exportFile.path;
+      final file = await _writeSingleBackup(dir, exportSettingsJson());
+      return file.path;
     } catch (_) {
       return null;
     }
@@ -4721,8 +4777,10 @@ class GalleryController extends ChangeNotifier {
       final dir = (custom != null && custom.isNotEmpty)
           ? Directory(custom)
           : await getDesignatedSolariumFolder();
-      final file = File('${dir.path}/solarium_settings_backup.json');
+      final file = File('${dir.path}/$_backupFileName');
       if (!await file.exists()) {
+        final legacy = File('${dir.path}/$_legacyBackupFileName');
+        if (await legacy.exists()) return await importBackupFromFile(legacy);
         final backups = await listJsonBackupsInDesignatedFolder();
         if (backups.isEmpty) return false;
         return await importBackupFromFile(backups.first);
@@ -4738,6 +4796,18 @@ class GalleryController extends ChangeNotifier {
       final decoded = jsonDecode(rawJson.trim());
       if (decoded is! Map<String, dynamic>) return false;
       final map = decoded;
+
+      final fullPrefs = map['prefs'];
+      if (fullPrefs is Map) {
+        final applied = await _applyBackupPrefs(fullPrefs);
+        if (applied) {
+          _persistenceLoad = null;
+          await _loadPersistedState();
+          notifyListeners();
+          unawaited(refreshMediaIfPermitted());
+          return true;
+        }
+      }
 
       AppThemeOption theme = _settings.themeOption;
       final themeName = map['theme'] as String?;
@@ -4885,10 +4955,73 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  static const Set<String> _backupSkippedPrefKeys = <String>{
+    'albums.snapshot',
+    'explore.snapshot.ids',
+    'settings.vaultPin',
+  };
+
+  static bool _isBackupPrefKey(String key) =>
+      !_backupSkippedPrefKeys.contains(key) &&
+      !key.startsWith('scroll.') &&
+      !key.startsWith('cover.path.') &&
+      !key.startsWith('cover.verified.');
+
+  Map<String, Object?> _exportAllPrefs() {
+    final prefs = _preferences;
+    if (prefs == null) return const {};
+    final out = <String, Object?>{};
+    for (final key in prefs.getKeys()) {
+      if (!_isBackupPrefKey(key)) continue;
+      final value = prefs.get(key);
+      if (value is bool) {
+        out[key] = {'t': 'bool', 'v': value};
+      } else if (value is int) {
+        out[key] = {'t': 'int', 'v': value};
+      } else if (value is double) {
+        out[key] = {'t': 'double', 'v': value};
+      } else if (value is String) {
+        out[key] = {'t': 'string', 'v': value};
+      } else if (value is List) {
+        out[key] = {'t': 'list', 'v': value.map((e) => e.toString()).toList()};
+      }
+    }
+    return out;
+  }
+
+  Future<bool> _applyBackupPrefs(Map raw) async {
+    final prefs = _preferences ?? await SharedPreferences.getInstance();
+    _preferences = prefs;
+    var wrote = false;
+    for (final entry in raw.entries) {
+      final key = entry.key.toString();
+      final spec = entry.value;
+      if (!_isBackupPrefKey(key) || spec is! Map) continue;
+      final v = spec['v'];
+      switch (spec['t']) {
+        case 'bool' when v is bool:
+          await prefs.setBool(key, v);
+        case 'int' when v is num:
+          await prefs.setInt(key, v.toInt());
+        case 'double' when v is num:
+          await prefs.setDouble(key, v.toDouble());
+        case 'string' when v is String:
+          await prefs.setString(key, v);
+        case 'list' when v is List:
+          await prefs.setStringList(key, v.map((e) => e.toString()).toList());
+        default:
+          continue;
+      }
+      wrote = true;
+    }
+    return wrote;
+  }
+
   String exportSettingsJson() {
     final payload = {
       'app': 'Solarium Gallery',
-      'version': '1.0.0',
+      'version': '2.0.0',
+      'prefs': _exportAllPrefs(),
       'theme': _settings.themeOption.name,
       'accent':
           '#${_settings.accentColor.toARGB32().toRadixString(16).substring(2).toUpperCase()}',
@@ -5053,8 +5186,9 @@ class GalleryController extends ChangeNotifier {
         _albums[i] = a.copyWith(
           isCustomCoverLocked: true,
           customCoverAssetId: lockState.coverId ?? a.customCoverAssetId,
-          coverOverridePath: lockState.overridePath ?? a.coverOverridePath,
-          cachedCoverPath: lockState.overridePath ?? a.cachedCoverPath,
+          coverOverridePath: lockState.overridePath,
+          clearCoverOverridePath: lockState.overridePath == null,
+          cachedCoverPath: lockState.overridePath,
         );
       }
     }
@@ -5179,15 +5313,14 @@ class GalleryController extends ChangeNotifier {
       customFontPath: prefs.getString('settings.customFontPath'),
       slideshowShuffle: prefs.getBool('settings.slideshowShuffle'),
       slideshowFade: prefs.getBool('settings.slideshowFade'),
-      slideshowIntervalSeconds: prefs.getInt(
-        'settings.slideshowIntervalSeconds',
-      ),
+      slideshowIntervalSeconds:
+          prefs.getInt('settings.slideshowIntervalSeconds') ?? 2,
       slideshowTransition: SlideshowTransition.values.firstWhere(
         (value) =>
             value.name == prefs.getString('settings.slideshowTransition'),
-        orElse: () => prefs.getBool('settings.slideshowFade') == true
-            ? SlideshowTransition.fade
-            : SlideshowTransition.none,
+        orElse: () => prefs.getBool('settings.slideshowFade') == false
+            ? SlideshowTransition.none
+            : SlideshowTransition.fade,
       ),
       slideshowLoop: prefs.getBool('settings.slideshowLoop'),
       themeOption: AppThemeOption.values.firstWhere(
@@ -5481,7 +5614,9 @@ class GalleryController extends ChangeNotifier {
                   (targetCoverId != null
                       ? _lockedCoverAssets[targetCoverId]
                       : null) ??
-                  album.coverAsset)
+                  (album.coverAsset?.id == targetCoverId
+                      ? album.coverAsset
+                      : null))
             : album.coverAsset ??
                   album.items
                       .cast<MediaItem?>()
@@ -5490,9 +5625,9 @@ class GalleryController extends ChangeNotifier {
                         orElse: () => null,
                       )
                       ?.assetEntity;
-        String? coverPath =
-            (isLocked ? album.coverOverridePath : null) ??
-            album.cachedCoverPath;
+        String? coverPath = isLocked
+            ? album.coverOverridePath
+            : album.cachedCoverPath;
         if (cover != null &&
             (coverPath == null || !File(coverPath).existsSync())) {
           final bytes = await cover.thumbnailDataWithSize(
@@ -5513,6 +5648,12 @@ class GalleryController extends ChangeNotifier {
                 'cover.path.${album.id}',
                 coverPath,
               );
+              if (targetCoverId != null) {
+                await _preferences?.setString(
+                  'cover.verified.${album.id}',
+                  targetCoverId,
+                );
+              }
             } else {
               coverPath = '${directory.path}/${album.id}.jpg';
               await File(coverPath).writeAsBytes(bytes, flush: true);

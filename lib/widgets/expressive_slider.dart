@@ -212,17 +212,17 @@ class SolariumSegmentedControl<T> extends StatelessWidget {
                         duration: const Duration(milliseconds: 160),
                         alignment: Alignment.center,
                         color: isSelected
-                            ? palette.accentPill.withValues(alpha: 0.72)
+                            ? palette.accentPill
                             : Colors.transparent,
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             if (isSelected) ...[
-                              const Icon(
+                              Icon(
                                 Icons.check_rounded,
                                 size: 15,
-                                color: Colors.white,
+                                color: palette.accentPillText,
                               ),
                               const SizedBox(width: 5),
                             ],
@@ -230,7 +230,7 @@ class SolariumSegmentedControl<T> extends StatelessWidget {
                               opt.label,
                               style: TextStyle(
                                 color: isSelected
-                                    ? Colors.white
+                                    ? palette.accentPillText
                                     : palette.textPrimary,
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,

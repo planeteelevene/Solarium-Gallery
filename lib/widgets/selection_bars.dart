@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'dart:async';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
@@ -216,7 +217,7 @@ class FloatingSelectionCountPill extends StatelessWidget {
           child: Text(
             '$selectedCount selected',
             style: TextStyle(
-              color: palette.textPrimary,
+              color: palette.accentPillText,
               fontSize: 13.5,
               fontWeight: FontWeight.w800,
             ),
@@ -570,7 +571,7 @@ class _BarActionItem extends StatelessWidget {
                 Icon(icon, color: color, size: 19),
                 const SizedBox(height: 4),
                 Text(
-                  label,
+                  SolariumStrings.tx(label),
                   style: TextStyle(
                     color: color,
                     fontSize: 10.5,
@@ -1214,7 +1215,7 @@ class _SolariumBatchRenameDialogState
         FilledButton(
           style: FilledButton.styleFrom(
             backgroundColor: palette.accentPill,
-            foregroundColor: Colors.white,
+            foregroundColor: palette.accentPillText,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(18),
             ),
@@ -1469,7 +1470,9 @@ class _SlideshowConfigSheetState extends State<_SlideshowConfigSheet> {
                       selectedColor: palette.accentPill,
                       backgroundColor: palette.pill,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : palette.textPrimary,
+                        color: selected
+                            ? palette.accentPillText
+                            : palette.textPrimary,
                         fontWeight: FontWeight.w700,
                       ),
                       side: BorderSide(color: palette.border),

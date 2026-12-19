@@ -10,6 +10,7 @@ import '../theme/solarium_theme.dart';
 import '../widgets/animated_nav_icon.dart';
 import '../widgets/expressive_slider.dart';
 import '../widgets/features_dialog.dart';
+import '../widgets/more_options_sheet.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/solarium_logo.dart';
 import '../widgets/slideshow_setup_sheet.dart';
@@ -183,6 +184,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       Color(0xFF10B981),
       Color(0xFFF59E0B),
       Color(0xFFEF4444),
+      Color(0xFFFFFFFF),
     ];
 
     await showModalBottomSheet<void>(
@@ -263,191 +265,11 @@ class _SettingsScreenState extends State<SettingsScreen>
   Future<void> _showStorageInsights(
     GalleryController ctrl,
     SolariumPalette palette,
-  ) async {
-    final albums = ctrl.visibleAlbums.where((a) => a.sizeBytesMb > 0).toList()
-      ..sort((a, b) => b.sizeBytesMb.compareTo(a.sizeBytesMb));
-    final totalMb = albums.fold<double>(0, (s, a) => s + a.sizeBytesMb);
-    final videoMb = albums
-        .where((a) => a.isVideoAlbum)
-        .fold<double>(0, (s, a) => s + a.sizeBytesMb);
-    final photoMb = totalMb - videoMb;
-    String fmt(double mb) => mb >= 1024
-        ? '${(mb / 1024).toStringAsFixed(1)} GB'
-        : '${mb.round()} MB';
-    final top = albums.take(6).toList();
-    final maxMb = top.isEmpty ? 1.0 : top.first.sizeBytesMb;
-
-    Widget stat(String label, String value, Color dot) => Expanded(
-      child: Row(
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  value,
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 15,
-                  ),
-                ),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Storage Insights',
-          style: TextStyle(
-            color: palette.textPrimary,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  ctrl.totalSizeLabel,
-                  style: TextStyle(
-                    color: palette.accentSoftText,
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                Text(
-                  '${ctrl.formattedTotalMediaCount} items in your library',
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                if (totalMb > 0) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: SizedBox(
-                      height: 10,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: (photoMb * 100).round().clamp(1, 1 << 30),
-                            child: ColoredBox(color: palette.accent),
-                          ),
-                          if (videoMb > 0)
-                            Expanded(
-                              flex: (videoMb * 100).round().clamp(1, 1 << 30),
-                              child: ColoredBox(color: palette.accentSoftText),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      stat('Photos', fmt(photoMb), palette.accent),
-                      stat('Videos', fmt(videoMb), palette.accentSoftText),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'LARGEST FOLDERS',
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 11.5,
-                      letterSpacing: 0.8,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                ] else
-                  Text(
-                    'No size data yet.',
-                    style: TextStyle(color: palette.textSecondary),
-                  ),
-                for (final a in top)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                a.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: palette.textPrimary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${a.displaySize} · ${(a.sizeBytesMb / totalMb * 100).round()}%',
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 5),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: a.sizeBytesMb / maxMb,
-                            minHeight: 6,
-                            color: palette.accent,
-                            backgroundColor: palette.pill,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              'Close',
-              style: TextStyle(color: palette.accentSoftText),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  ) => showStorageInsightsDialog(
+    context: context,
+    controller: ctrl,
+    palette: palette,
+  );
 
   Future<void> _showSolariumWrapped(
     GalleryController ctrl,
@@ -940,7 +762,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: palette.accentPill,
-                  foregroundColor: Colors.white,
+                  foregroundColor: palette.accentPillText,
                 ),
                 onPressed: () => Navigator.pop(dialogCtx, currentDir),
                 child: const Text('Use folder'),
@@ -1335,18 +1157,18 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                   const SizedBox(height: 16),
                   SolariumSegmentedControl<AppThemeOption>(
-                    options: const [
+                    options: [
                       SolariumSegmentedOption(
                         value: AppThemeOption.system,
-                        label: 'System',
+                        label: SolariumStrings.tr('system'),
                       ),
                       SolariumSegmentedOption(
                         value: AppThemeOption.light,
-                        label: 'Light',
+                        label: SolariumStrings.tr('light'),
                       ),
                       SolariumSegmentedOption(
                         value: AppThemeOption.dark,
-                        label: 'Dark',
+                        label: SolariumStrings.tr('dark'),
                       ),
                     ],
                     selected: settings.themeOption,
@@ -1365,7 +1187,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ChevronSettingsRow(
               palette: palette,
               icon: Icons.palette_outlined,
-              title: 'Colour Theme & Accent',
+              title: SolariumStrings.tr('colour_theme_accent'),
               subtitle: _hexForColor(settings.accentColor),
               onTap: () => _showAccentPicker(ctrl, palette),
             ),
@@ -1376,7 +1198,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             _SwitchSettingsRow(
               palette: palette,
               icon: Icons.contrast_rounded,
-              title: 'AMOLED Pitch Black',
+              title: SolariumStrings.tr('amoled_pitch_black'),
               subtitle: 'Use true #000000 backgrounds in dark mode',
               value: settings.amoledPitchBlack,
               onChanged: ctrl.setAmoledPitchBlack,
@@ -1432,7 +1254,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               subtitle: settings.customFontName == null
                   ? 'Choose a .ttf or .otf file for the whole app'
                   : 'Active: ${settings.customFontName}',
-              buttonLabel: 'Choose file',
+              buttonLabel: SolariumStrings.tr('choose_file'),
               onPressed: () async {
                 final loaded = await ctrl.pickAndApplyCustomFont();
                 if (mounted) {
@@ -1597,7 +1419,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               subtitle: ctrl.customLanguageName == null
                   ? 'Choose a .json translation file'
                   : 'Loaded: ${ctrl.customLanguageName}',
-              buttonLabel: 'Choose file',
+              buttonLabel: SolariumStrings.tr('choose_file'),
               onPressed: () async {
                 final file = await _pickJsonBackupFileDialog(ctrl, palette);
                 if (file == null || !mounted) return;
@@ -2192,9 +2014,10 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ActionPillSettingsRow(
               palette: palette,
               icon: Icons.cloud_upload_outlined,
-              title: 'Save a copy now',
-              subtitle: 'Saves a JSON backup of your settings & layout',
-              buttonLabel: 'Save',
+              title: SolariumStrings.tr('save_copy_now'),
+              subtitle:
+                  'Saves one backup of everything, replacing the previous one',
+              buttonLabel: SolariumStrings.tr('save'),
               onPressed: () async {
                 if (!await _ensureBackupAccess(ctrl, palette)) return;
                 final path = await ctrl.exportBackupToDesignatedFolder();
@@ -2214,9 +2037,9 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ActionPillSettingsRow(
               palette: palette,
               icon: Icons.cloud_off_outlined,
-              title: 'Turn off auto-copy',
+              title: SolariumStrings.tr('turn_off_auto_copy'),
               subtitle: 'The file in the folder will stay',
-              buttonLabel: 'Turn off',
+              buttonLabel: SolariumStrings.tr('turn_off'),
               onPressed: () {
                 ctrl.disableAutoCopy();
                 _showSnack('Auto-copy turned off');
@@ -2230,9 +2053,10 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ActionPillSettingsRow(
               palette: palette,
               icon: Icons.cloud_upload_outlined,
-              title: 'Export settings & layout',
-              subtitle: 'Save theme, fonts, album groups, order, pins & favourites to JSON',
-              buttonLabel: 'Export',
+              title: SolariumStrings.tr('export_everything'),
+              subtitle:
+                  'Save all settings, layout, albums, covers & more to one JSON file',
+              buttonLabel: SolariumStrings.tr('export'),
               onPressed: () => _exportJsonDirectly(ctrl, palette),
             ),
           if (_matchesQuery('Backup & Restore', [
@@ -2244,9 +2068,9 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ActionPillSettingsRow(
               palette: palette,
               icon: Icons.file_download_outlined,
-              title: 'Import settings & layout',
+              title: SolariumStrings.tr('import_everything'),
               subtitle: 'Pick a JSON backup file from storage to restore',
-              buttonLabel: 'Import',
+              buttonLabel: SolariumStrings.tr('import'),
               onPressed: () => _importJsonDirectly(ctrl, palette),
             ),
           if (_matchesQuery('Backup & Restore', [
@@ -2257,9 +2081,9 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ActionPillSettingsRow(
               palette: palette,
               icon: Icons.cloud_download_outlined,
-              title: 'Restore from a copy',
-              subtitle: 'Restore settings & layout from your saved backup file',
-              buttonLabel: 'Restore',
+              title: SolariumStrings.tr('restore_from_copy'),
+              subtitle: 'Restore everything from your saved backup file',
+              buttonLabel: SolariumStrings.tr('restore'),
               onPressed: () async {
                 if (!await _ensureBackupAccess(ctrl, palette)) return;
                 final ok = await ctrl.restoreFromSavedBackupFile();
@@ -2361,21 +2185,18 @@ class _SettingsScreenState extends State<SettingsScreen>
                             width: 92,
                             height: 92,
                             decoration: BoxDecoration(
-                              color: palette.elevated,
+                              color: palette.accentPill,
                               borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: palette.border.withValues(alpha: 0.8),
-                              ),
                             ),
                             child: Icon(
                               Icons.settings_rounded,
                               size: 50,
-                              color: palette.accentSoftText,
+                              color: palette.accentPillText,
                             ),
                           ),
                           const SizedBox(height: 14),
                           Text(
-                            'Settings',
+                            SolariumStrings.tr('settings'),
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: palette.textPrimary,
@@ -2409,7 +2230,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                           fontWeight: FontWeight.w600,
                         ),
                         decoration: InputDecoration(
-                          hintText: 'Search all settings...',
+                          hintText: SolariumStrings.tx('Search all settings...'),
                           hintStyle: TextStyle(color: palette.textSecondary),
                           prefixIcon: Icon(
                             Icons.search_rounded,
@@ -2451,7 +2272,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                     if (appearanceRows.isNotEmpty) ...[
                       _SectionLabel(
-                        title: 'Appearance & Typography',
+                        title: SolariumStrings.tr('appearance_typography'),
                         palette: palette,
                       ),
                       _SettingsGroupCard(
@@ -2462,7 +2283,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ],
                     if (languageRows.isNotEmpty || navigationOrderMatches) ...[
                       _SectionLabel(
-                        title: 'Navigation & Gestures',
+                        title: SolariumStrings.tr('navigation_gestures'),
                         palette: palette,
                       ),
                       if (languageRows.isNotEmpty)
@@ -2481,7 +2302,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ],
                     if (viewerRows.isNotEmpty) ...[
                       _SectionLabel(
-                        title: 'Viewer & Playback',
+                        title: SolariumStrings.tr('viewer_playback'),
                         palette: palette,
                       ),
                       _SettingsGroupCard(
@@ -2491,7 +2312,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       const SizedBox(height: 22),
                     ],
                     if (slideshowRows.isNotEmpty) ...[
-                      _SectionLabel(title: 'Slideshow', palette: palette),
+                      _SectionLabel(
+                        title: SolariumStrings.tr('slideshow'),
+                        palette: palette,
+                      ),
                       _SettingsGroupCard(
                         palette: palette,
                         children: _withDividers(palette, slideshowRows),
@@ -2499,7 +2323,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       const SizedBox(height: 22),
                     ],
                     if (vaultRows.isNotEmpty) ...[
-                      _SectionLabel(title: 'Vault & Privacy', palette: palette),
+                      _SectionLabel(
+                        title: SolariumStrings.tr('vault_privacy'),
+                        palette: palette,
+                      ),
                       _SettingsGroupCard(
                         palette: palette,
                         children: _withDividers(palette, vaultRows),
@@ -2507,7 +2334,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       const SizedBox(height: 22),
                     ],
                     if (permissionsAndDirRows.isNotEmpty) ...[
-                      _SectionLabel(title: 'Media & Storage', palette: palette),
+                      _SectionLabel(
+                        title: SolariumStrings.tr('media_storage'),
+                        palette: palette,
+                      ),
                       _SettingsGroupCard(
                         palette: palette,
                         children: _withDividers(palette, permissionsAndDirRows),
@@ -2516,7 +2346,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ],
                     if (storageRows.isNotEmpty) ...[
                       _SectionLabel(
-                        title: 'Privacy & Hidden Folders',
+                        title: SolariumStrings.tr('privacy_hidden_folders'),
                         palette: palette,
                       ),
                       _SettingsGroupCard(
@@ -2527,7 +2357,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ],
                     if (backupRows.isNotEmpty) ...[
                       _SectionLabel(
-                        title: 'Backup & Restore',
+                        title: SolariumStrings.tr('backup_restore'),
                         palette: palette,
                       ),
                       _SettingsGroupCard(
@@ -2537,7 +2367,10 @@ class _SettingsScreenState extends State<SettingsScreen>
                       const SizedBox(height: 22),
                     ],
                     if (aboutRows.isNotEmpty) ...[
-                      _SectionLabel(title: 'About', palette: palette),
+                      _SectionLabel(
+                        title: SolariumStrings.tr('about'),
+                        palette: palette,
+                      ),
                       _SettingsGroupCard(
                         palette: palette,
                         children: _withDividers(palette, aboutRows),
@@ -2549,7 +2382,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                   top: 4,
                   left: 8,
                   child: IconButton(
-                    tooltip: 'Back',
+                    tooltip: SolariumStrings.tr('back'),
                     icon: Icon(
                       Icons.arrow_back_rounded,
                       color: palette.textPrimary,
@@ -2654,6 +2487,19 @@ class _AccentPickerSheetState extends State<_AccentPickerSheet> {
                 runSpacing: 12,
                 children: widget.swatches.map((swatch) {
                   final selected = color.toARGB32() == swatch.toARGB32();
+                  final isLightSwatch = swatch.computeLuminance() > 0.7;
+                  final borderColor = selected
+                      ? (isLightSwatch
+                            ? (widget.palette.isDark
+                                  ? Colors.white70
+                                  : Colors.black87)
+                            : Colors.white)
+                      : (isLightSwatch
+                            ? widget.palette.border
+                            : Colors.transparent);
+                  final checkColor = isLightSwatch
+                      ? const Color(0xFF111114)
+                      : Colors.white;
                   return GestureDetector(
                     onTap: () {
                       HapticFeedback.lightImpact();
@@ -2667,12 +2513,12 @@ class _AccentPickerSheetState extends State<_AccentPickerSheet> {
                         color: swatch,
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: selected ? Colors.white : Colors.transparent,
-                          width: 3,
+                          color: borderColor,
+                          width: selected ? 3 : 1.5,
                         ),
                       ),
                       child: selected
-                          ? const Icon(Icons.check_rounded, color: Colors.white)
+                          ? Icon(Icons.check_rounded, color: checkColor)
                           : null,
                     ),
                   );
@@ -2944,7 +2790,7 @@ class _SectionLabel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(left: 4, bottom: 10),
       child: Text(
-        title,
+        SolariumStrings.tx(title),
         style: TextStyle(
           color: palette.accentSoftText,
           fontSize: 13,
@@ -3006,7 +2852,7 @@ class _SettingsIconBox extends StatelessWidget {
       width: 40,
       height: 40,
       decoration: BoxDecoration(
-        color: palette.accentIconBg,
+        color: palette.accentPill,
         borderRadius: BorderRadius.circular(12),
       ),
       child: icon == Icons.auto_awesome_outlined
@@ -3015,12 +2861,12 @@ class _SettingsIconBox extends StatelessWidget {
                 'asset/nav_highlight.png',
                 width: 24,
                 height: 24,
-                color: palette.accentSoftText,
+                color: palette.accentPillText,
                 colorBlendMode: BlendMode.srcIn,
                 filterQuality: FilterQuality.high,
               ),
             )
-          : Icon(icon, color: palette.accentSoftText, size: 20),
+          : Icon(icon, color: palette.accentPillText, size: 20),
     );
   }
 }
@@ -3058,7 +2904,7 @@ class _ChevronSettingsRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    title,
+                    SolariumStrings.tx(title),
                     style: TextStyle(
                       color: palette.textPrimary,
                       fontSize: 15,
@@ -3067,7 +2913,7 @@ class _ChevronSettingsRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    subtitle,
+                    SolariumStrings.tx(subtitle),
                     style: TextStyle(
                       color: palette.textSecondary,
                       fontSize: 11.5,
@@ -3307,7 +3153,7 @@ class _SwitchSettingsRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    title,
+                    SolariumStrings.tx(title),
                     style: TextStyle(
                       color: palette.textPrimary,
                       fontSize: 15,
@@ -3316,7 +3162,7 @@ class _SwitchSettingsRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    subtitle,
+                    SolariumStrings.tx(subtitle),
                     style: TextStyle(
                       color: palette.textSecondary,
                       fontSize: 11.5,
@@ -3331,7 +3177,7 @@ class _SwitchSettingsRow extends StatelessWidget {
               value: value,
               onChanged: onChanged,
               activeThumbColor: Colors.white,
-              activeTrackColor: palette.sliderActive,
+              activeTrackColor: palette.switchActiveTrack,
               inactiveThumbColor: palette.textSecondary,
               inactiveTrackColor: palette.elevated,
               trackOutlineColor: WidgetStateProperty.resolveWith(
@@ -3377,7 +3223,7 @@ class _ActionPillSettingsRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  SolariumStrings.tx(title),
                   style: TextStyle(
                     color: palette.textPrimary,
                     fontSize: 15,
@@ -3386,7 +3232,7 @@ class _ActionPillSettingsRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  subtitle,
+                  SolariumStrings.tx(subtitle),
                   style: TextStyle(
                     color: palette.textSecondary,
                     fontSize: 11.5,
@@ -3399,7 +3245,7 @@ class _ActionPillSettingsRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Material(
-            color: palette.accentIconBg,
+            color: palette.accentPill,
             borderRadius: BorderRadius.circular(20),
             child: InkWell(
               borderRadius: BorderRadius.circular(20),
@@ -3410,11 +3256,9 @@ class _ActionPillSettingsRow extends StatelessWidget {
                   vertical: 10,
                 ),
                 child: Text(
-                  buttonLabel,
+                  SolariumStrings.tx(buttonLabel),
                   style: TextStyle(
-                    color: palette.isDark
-                        ? palette.textPrimary
-                        : palette.accentSoftText,
+                    color: palette.accentPillText,
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
                   ),
@@ -3442,7 +3286,7 @@ class _StepperCircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: palette.accentIconBg,
+      color: palette.accentPill,
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -3452,9 +3296,7 @@ class _StepperCircleButton extends StatelessWidget {
           height: 32,
           child: Icon(
             icon,
-            color: palette.isDark
-                ? palette.textPrimary
-                : palette.accentSoftText,
+            color: palette.accentPillText,
             size: 18,
           ),
         ),

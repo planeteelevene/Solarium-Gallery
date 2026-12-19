@@ -90,7 +90,7 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
       TransformationController();
   bool _playing = false;
   bool _shuffle = false;
-  SlideshowTransition _slideshowTransition = SlideshowTransition.none;
+  SlideshowTransition _slideshowTransition = SlideshowTransition.fade;
   int _slideGeneration = 0;
   final Map<String, Uint8List> _slideshowImageBytes = <String, Uint8List>{};
   bool _slideAdvanceInFlight = false;
@@ -882,6 +882,9 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
         _syncItemFromController(ctrl, item.id);
       },
       onEdit: () => _showEditSheet(palette, item),
+      onUseAs: () async {
+        await ctrl.useMediaAs(item);
+      },
       onToggleSlideshow: _toggleSlideshow,
       onConfigureSlideshow: () => _showSlideshowOptions(palette),
       onShowDetails: () => _showDetailsDialog(palette, item),
@@ -1353,7 +1356,7 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
         // Reserve fixed chrome clearance even while the overlays are faded
         // out. This keeps the media viewport stationary when chrome toggles.
         final mediaTopClearance = MediaQuery.paddingOf(context).top + 76;
-        final mediaBottomClearance = bottomInset + (showCarousel ? 78 : 24);
+        final mediaBottomClearance = bottomInset + 78;
         final sheetHeight = _detailsSheetHeight(context);
 
         final mediaViewerChild = Listener(
@@ -1779,31 +1782,12 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
                                             : const SizedBox(height: 68),
                                       ),
                                       const SizedBox(width: 8),
-                                      if (!inTrash)
-                                        for (final id in ctrl.viewerShortcuts)
-                                          if (_shortcutMeta.containsKey(id))
-                                            _ViewerCircleButton(
-                                              icon: _shortcutMeta[id]!.$1,
-                                              wiggle: _editingShortcuts,
-                                              onTap: () => _editingShortcuts
-                                                  ? ctrl.toggleViewerShortcut(
-                                                      id,
-                                                    )
-                                                  : _runShortcut(
-                                                      id,
-                                                      ctrl,
-                                                      palette,
-                                                    ),
-                                              onLongPress: () =>
-                                                  _setEditingShortcuts(true),
-                                            ),
                                       _ViewerCircleButton(
                                         icon: Icons.more_vert_rounded,
                                         onTap: () =>
                                             _openOverflowMenu(ctrl, palette),
-                                        onLongPress: () => inTrash
-                                            ? _openOverflowMenu(ctrl, palette)
-                                            : _setEditingShortcuts(true),
+                                        onLongPress: () =>
+                                            _openOverflowMenu(ctrl, palette),
                                       ),
                                     ],
                                   ),

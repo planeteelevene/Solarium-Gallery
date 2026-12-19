@@ -1,13 +1,545 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
+import 'animated_nav_icon.dart';
+import 'file_browser_dialog.dart';
 import 'sample_artwork.dart';
 import 'selection_bars.dart';
+
+Future<void> showStorageInsightsDialog({
+  required BuildContext context,
+  required GalleryController controller,
+  required SolariumPalette palette,
+}) async {
+  final albums = controller.visibleAlbums
+      .where((a) => a.sizeBytesMb > 0)
+      .toList()
+    ..sort((a, b) => b.sizeBytesMb.compareTo(a.sizeBytesMb));
+  final totalMb = albums.fold<double>(0, (s, a) => s + a.sizeBytesMb);
+  final videoMb = albums
+      .where((a) => a.isVideoAlbum)
+      .fold<double>(0, (s, a) => s + a.sizeBytesMb);
+  final photoMb = totalMb - videoMb;
+  String fmt(double mb) => mb >= 1024
+      ? '${(mb / 1024).toStringAsFixed(1)} GB'
+      : '${mb.round()} MB';
+  final top = albums.take(6).toList();
+  final maxMb = top.isEmpty ? 1.0 : top.first.sizeBytesMb;
+
+  Widget stat(String label, String value, Color dot) => Expanded(
+    child: Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                value,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              Text(
+                label,
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(
+        SolariumStrings.tx('Storage Insights'),
+        style: TextStyle(
+          color: palette.textPrimary,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                controller.totalSizeLabel,
+                style: TextStyle(
+                  color: palette.accentSoftText,
+                  fontSize: 30,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              Text(
+                '${controller.formattedTotalMediaCount} items in your library',
+                style: TextStyle(
+                  color: palette.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (totalMb > 0) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: SizedBox(
+                    height: 10,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: (photoMb * 100).round().clamp(1, 1 << 30),
+                          child: ColoredBox(color: palette.accent),
+                        ),
+                        if (videoMb > 0)
+                          Expanded(
+                            flex: (videoMb * 100).round().clamp(1, 1 << 30),
+                            child: ColoredBox(color: palette.accentSoftText),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    stat(SolariumStrings.tx('Photos'), fmt(photoMb), palette.accent),
+                    stat(SolariumStrings.tx('Videos'), fmt(videoMb), palette.accentSoftText),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  SolariumStrings.tx('LARGEST FOLDERS'),
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 11.5,
+                    letterSpacing: 0.8,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ] else
+                Text(
+                  SolariumStrings.tx('No size data yet.'),
+                  style: TextStyle(color: palette.textSecondary),
+                ),
+              for (final a in top)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              a.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${a.displaySize} · ${(a.sizeBytesMb / totalMb * 100).round()}%',
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: a.sizeBytesMb / maxMb,
+                          minHeight: 6,
+                          color: palette.accent,
+                          backgroundColor: palette.pill,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            SolariumStrings.tx('Close'),
+            style: TextStyle(color: palette.accentSoftText),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> showBackupRestoreSheet({
+  required BuildContext context,
+  required GalleryController controller,
+  required SolariumPalette palette,
+}) async {
+  Future<bool> ensureAccess() async {
+    await controller.refreshPermissionSnapshot();
+    if (controller.permissions.fullStorageAccess) return true;
+    if (!context.mounted) return false;
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(
+          'Allow file access',
+          style: TextStyle(
+            color: palette.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Text(
+          'To save and restore backups in a folder, Solarium Gallery needs '
+          '"All files access". Turn it on in the next screen, then come back.',
+          style: TextStyle(color: palette.textSecondary, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(
+              SolariumStrings.tx('Cancel'),
+              style: TextStyle(color: palette.textSecondary),
+            ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+    if (open == true) await controller.openAllFilesAccessSettings();
+    return false;
+  }
+
+  Future<Directory?> pickFolder() async {
+    final roots = await controller.getAvailableBackupRoots();
+    if (!context.mounted || roots.isEmpty) return null;
+    Directory currentDir = roots.first;
+    final currentAuto = controller.settings.autoCopyFolder;
+    if (currentAuto != null && currentAuto.isNotEmpty) {
+      final existing = Directory(currentAuto);
+      if (await existing.exists()) currentDir = existing;
+    }
+    if (!context.mounted) return null;
+    return showDialog<Directory>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          List<Directory> subDirs = const [];
+          try {
+            subDirs = currentDir
+                .listSync(followLinks: false)
+                .whereType<Directory>()
+                .where((d) => !d.path.split('/').last.startsWith('.'))
+                .toList()
+              ..sort(
+                (a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()),
+              );
+          } catch (_) {}
+          return AlertDialog(
+            title: Text(
+              'Choose backup folder',
+              style: TextStyle(
+                color: palette.textPrimary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: 300,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: SolariumStrings.tx('Parent folder'),
+                        icon: const Icon(Icons.arrow_upward_rounded),
+                        onPressed: () {
+                          final parent = currentDir.parent;
+                          if (parent.path != currentDir.path) {
+                            setDialogState(() => currentDir = parent);
+                          }
+                        },
+                      ),
+                      Expanded(
+                        child: Text(
+                          currentDir.path,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: palette.textSecondary,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: subDirs.length,
+                      itemBuilder: (_, i) {
+                        final dir = subDirs[i];
+                        final name = dir.path.split('/').last;
+                        return ListTile(
+                          leading: Icon(
+                            Icons.folder_outlined,
+                            color: palette.accentSoftText,
+                          ),
+                          title: Text(
+                            name,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onTap: () => setDialogState(() => currentDir = dir),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: Text(
+                  SolariumStrings.tx('Cancel'),
+                  style: TextStyle(color: palette.textSecondary),
+                ),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: palette.accentPill,
+                  foregroundColor: palette.accentPillText,
+                ),
+                onPressed: () => Navigator.pop(dialogCtx, currentDir),
+                child: const Text('Use folder'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> importFlow() async {
+    if (!await ensureAccess() || !context.mounted) return;
+    final path = await pickFileInApp(
+      context: context,
+      ctrl: controller,
+      palette: palette,
+      title: 'Select JSON backup file',
+      extensions: const ['json'],
+    );
+    if (path == null || !context.mounted) return;
+    final file = File(path);
+    await controller.setBackupFolder(file.parent.path);
+    final ok = await controller.importBackupFromFile(file);
+    if (context.mounted) {
+      showSolariumToast(
+        context,
+        ok ? 'Backup restored' : 'Failed to parse JSON backup file',
+      );
+    }
+  }
+
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: palette.menuSurface,
+    isScrollControlled: true,
+    builder: (sheetCtx) => ListenableBuilder(
+      listenable: controller,
+      builder: (sheetCtx, _) {
+        final settings = controller.settings;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  SolariumStrings.tx('Backup & Restore'),
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: palette.card,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: palette.border.withValues(alpha: 0.7),
+                      width: 0.8,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _MoreOptionRow(
+                        palette: palette,
+                        icon: Icons.folder_outlined,
+                        title: 'Auto-copy to a folder',
+                        onTap: () async {
+                          if (!await ensureAccess()) return;
+                          final picked = await pickFolder();
+                          if (picked == null) return;
+                          final ok = await controller.enableAutoCopy(
+                            picked.path,
+                          );
+                          if (context.mounted) {
+                            showSolariumToast(
+                              context,
+                              ok
+                                  ? 'Auto-copy enabled (${picked.path})'
+                                  : 'Could not write to ${picked.path}',
+                            );
+                          }
+                        },
+                      ),
+                      _RowDivider(palette: palette),
+                      _MoreOptionRow(
+                        palette: palette,
+                        icon: Icons.cloud_upload_outlined,
+                        title: SolariumStrings.tr('save_copy_now'),
+                        onTap: () async {
+                          if (!await ensureAccess()) return;
+                          final path = await controller
+                              .exportBackupToDesignatedFolder();
+                          if (context.mounted) {
+                            showSolariumToast(
+                              context,
+                              path != null
+                                  ? 'Backup saved to $path'
+                                  : 'Could not save backup copy',
+                            );
+                          }
+                        },
+                      ),
+                      if (settings.autoCopyEnabled) ...[
+                        _RowDivider(palette: palette),
+                        _MoreOptionRow(
+                          palette: palette,
+                          icon: Icons.cloud_off_outlined,
+                          title: SolariumStrings.tr('turn_off_auto_copy'),
+                          onTap: () {
+                            controller.disableAutoCopy();
+                            if (context.mounted) {
+                              showSolariumToast(
+                                context,
+                                'Auto-copy turned off',
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                      _RowDivider(palette: palette),
+                      _MoreOptionRow(
+                        palette: palette,
+                        icon: Icons.upload_file_outlined,
+                        title: SolariumStrings.tr('export_everything'),
+                        onTap: () async {
+                          if (!await ensureAccess()) return;
+                          final picked = await pickFolder();
+                          if (picked == null) return;
+                          await controller.setBackupFolder(picked.path);
+                          final savedPath = await controller
+                              .exportBackupToDesignatedFolder(
+                                folderPath: picked.path,
+                              );
+                          if (context.mounted) {
+                            showSolariumToast(
+                              context,
+                              savedPath != null
+                                  ? 'Backup saved to $savedPath'
+                                  : 'Failed to save backup file',
+                            );
+                          }
+                        },
+                      ),
+                      _RowDivider(palette: palette),
+                      _MoreOptionRow(
+                        palette: palette,
+                        icon: Icons.file_download_outlined,
+                        title: SolariumStrings.tr('import_everything'),
+                        onTap: importFlow,
+                      ),
+                      _RowDivider(palette: palette),
+                      _MoreOptionRow(
+                        palette: palette,
+                        icon: Icons.cloud_download_outlined,
+                        title: SolariumStrings.tr('restore_from_copy'),
+                        onTap: () async {
+                          if (!await ensureAccess()) return;
+                          final ok = await controller
+                              .restoreFromSavedBackupFile();
+                          if (!context.mounted) return;
+                          if (ok) {
+                            showSolariumToast(
+                              context,
+                              'Backup restored',
+                            );
+                          } else {
+                            await importFlow();
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
 
 Future<void> showMoreOptionsSheet({
   required BuildContext context,
@@ -169,7 +701,7 @@ class _MoreOptionRow extends StatelessWidget {
               const SizedBox(width: 16),
               Expanded(
                 child: Text(
-                  title,
+                  SolariumStrings.tx(title),
                   style: TextStyle(
                     color: palette.textPrimary,
                     fontSize: 14.5,
@@ -240,6 +772,15 @@ Future<void> showCustomiseNavBarSheet({
           MainNavTab.albums => Icons.folder_outlined,
         };
 
+        NavIconMotionKind motionKind(MainNavTab tab) => switch (tab) {
+          MainNavTab.trash => NavIconMotionKind.trash,
+          MainNavTab.highlights => NavIconMotionKind.sparkle,
+          MainNavTab.explore => NavIconMotionKind.planet,
+          MainNavTab.albums => NavIconMotionKind.folder,
+          MainNavTab.favourites => NavIconMotionKind.heart,
+          MainNavTab.vault => NavIconMotionKind.vault,
+        };
+
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
@@ -255,59 +796,109 @@ Future<void> showCustomiseNavBarSheet({
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Choose which tabs appear in the floating bottom bar.',
-                  style: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
                 const SizedBox(height: 12),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 520),
-                  child: ReorderableListView.builder(
-                    shrinkWrap: true,
-                    buildDefaultDragHandles: false,
-                    itemCount: options.length,
-                    onReorderStart: (_) => HapticFeedback.mediumImpact(),
-                    onReorderEnd: (_) => HapticFeedback.lightImpact(),
-                    onReorder: (oldIndex, newIndex) {
-                      HapticFeedback.selectionClick();
-                      if (newIndex > oldIndex) newIndex -= 1;
-                      final next = [...options]..removeAt(oldIndex);
-                      next.insert(newIndex, options[oldIndex]);
-                      controller.setNavigationOrder(next);
-                    },
-                    itemBuilder: (context, index) {
-                      final tab = options[index];
-                      final isOn = visible.contains(tab);
-                      return ReorderableDelayedDragStartListener(
-                        key: ValueKey(tab),
-                        index: index,
-                        child: SwitchListTile.adaptive(
-                          value: isOn,
-                          onChanged: tab == MainNavTab.albums
-                              ? null
-                              : (_) => controller.toggleNavTabVisibility(tab),
-                          secondary: Icon(
-                            icon(tab),
-                            color: palette.accentSoftText,
+                Container(
+                  decoration: BoxDecoration(
+                    color: palette.card,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: palette.border.withValues(alpha: 0.7),
+                      width: 0.8,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                        child: Text(
+                          'Drag destinations to reorder the bottom navigation bar',
+                          style: TextStyle(
+                            color: palette.textSecondary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
                           ),
-                          title: Text(
-                            label(tab),
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          subtitle: const Text('Hold and drag to reorder'),
-                          activeThumbColor: Colors.white,
-                          activeTrackColor: palette.sliderActive,
                         ),
-                      );
-                    },
+                      ),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 460),
+                        child: ReorderableListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          buildDefaultDragHandles: false,
+                          itemCount: options.length,
+                          onReorder: (oldIndex, newIndex) {
+                            HapticFeedback.mediumImpact();
+                            if (newIndex > oldIndex) newIndex -= 1;
+                            final movedTab = options[oldIndex];
+                            final next = [...options]..removeAt(oldIndex);
+                            next.insert(newIndex, movedTab);
+                            HapticFeedback.lightImpact();
+                            controller.setNavigationOrder(next);
+                          },
+                          itemBuilder: (context, index) {
+                            final tab = options[index];
+                            final isOn = visible.contains(tab);
+                            return ListTile(
+                              key: ValueKey(tab),
+                              leading: SizedBox(
+                                width: 32,
+                                height: 32,
+                                child: Center(
+                                  child: AnimatedNavIcon(
+                                    kind: motionKind(tab),
+                                    icon: icon(tab),
+                                    color: palette.accentSoftText,
+                                    size: 21,
+                                    isActive: true,
+                                  ),
+                                ),
+                              ),
+                              title: Text(
+                                label(tab),
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (tab != MainNavTab.albums)
+                                    Transform.scale(
+                                      scale: 0.82,
+                                      child: Switch(
+                                        value: isOn,
+                                        onChanged: (_) => controller
+                                            .toggleNavTabVisibility(tab),
+                                        activeThumbColor: Colors.white,
+                                        activeTrackColor:
+                                            palette.switchActiveTrack,
+                                        inactiveThumbColor:
+                                            palette.textSecondary,
+                                        inactiveTrackColor: palette.elevated,
+                                      ),
+                                    ),
+                                  const SizedBox(width: 4),
+                                  ReorderableDragStartListener(
+                                    index: index,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(6),
+                                      child: Icon(
+                                        Icons.drag_handle_rounded,
+                                        color: palette.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -498,15 +1089,15 @@ Future<AlbumItem?> showTargetAlbumPickerSheet({
                                 bottom: 112,
                               );
                             },
-                            child: const Padding(
-                              padding: EdgeInsets.symmetric(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
                                 horizontal: 14,
                                 vertical: 10,
                               ),
                               child: Text(
                                 '+ New folder',
                                 style: TextStyle(
-                                  color: Colors.white,
+                                  color: palette.accentPillText,
                                   fontWeight: FontWeight.w800,
                                 ),
                               ),
@@ -918,7 +1509,7 @@ class _FolderSwitchRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      title,
+                      SolariumStrings.tx(title),
                       style: TextStyle(
                         color: palette.textPrimary,
                         fontSize: 13.5,
@@ -927,7 +1518,7 @@ class _FolderSwitchRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      subtitle,
+                      SolariumStrings.tx(subtitle),
                       style: TextStyle(
                         color: palette.textSecondary,
                         fontSize: 11,
@@ -944,7 +1535,7 @@ class _FolderSwitchRow extends StatelessWidget {
                   value: value,
                   onChanged: onChanged,
                   activeThumbColor: Colors.white,
-                  activeTrackColor: palette.sliderActive,
+                  activeTrackColor: palette.switchActiveTrack,
                   inactiveThumbColor: palette.textSecondary,
                   inactiveTrackColor: palette.pill,
                   trackOutlineColor: WidgetStateProperty.resolveWith(
@@ -992,7 +1583,7 @@ class _FolderActionRow extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  title,
+                  SolariumStrings.tx(title),
                   style: TextStyle(
                     color: palette.textPrimary,
                     fontSize: 13.5,
@@ -1020,6 +1611,7 @@ Future<void> showMediaViewerOverflowMenu({
   required VoidCallback onMove,
   required VoidCallback onRename,
   required VoidCallback onEdit,
+  VoidCallback? onUseAs,
   required VoidCallback onToggleSlideshow,
   VoidCallback? onConfigureSlideshow,
   required VoidCallback onShowDetails,
@@ -1112,7 +1704,7 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.share_outlined,
-                                  title: 'Share',
+                                  title: SolariumStrings.tr('share'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onShare();
@@ -1125,8 +1717,12 @@ Future<void> showMediaViewerOverflowMenu({
                                       ? Icons.favorite_rounded
                                       : Icons.favorite_border_rounded,
                                   title: item.isFavorite
-                                      ? 'Remove from Favourites'
-                                      : 'Add to Favourites',
+                                      ? SolariumStrings.tr(
+                                          'remove_from_favourites',
+                                        )
+                                      : SolariumStrings.tr(
+                                          'add_to_favourites',
+                                        ),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onToggleFavorite();
@@ -1136,7 +1732,7 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.copy_outlined,
-                                  title: 'Copy',
+                                  title: SolariumStrings.tr('copy'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onCopy();
@@ -1146,7 +1742,7 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.drive_file_move_outlined,
-                                  title: 'Move',
+                                  title: SolariumStrings.tr('move'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onMove();
@@ -1156,7 +1752,7 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.edit_outlined,
-                                  title: 'Rename',
+                                  title: SolariumStrings.tr('rename'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onRename();
@@ -1166,12 +1762,24 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.tune_rounded,
-                                  title: 'Edit',
+                                  title: SolariumStrings.tr('edit'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onEdit();
                                   },
                                 ),
+                                if (onUseAs != null && !item.isVideo) ...[
+                                  _RowDivider(palette: palette),
+                                  _MediaMenuRow(
+                                    palette: palette,
+                                    icon: Icons.wallpaper_rounded,
+                                    title: SolariumStrings.tr('use_as'),
+                                    onTap: () {
+                                      Navigator.pop(dialogCtx);
+                                      onUseAs();
+                                    },
+                                  ),
+                                ],
                                 if (item.isVideo) ...[
                                   _RowDivider(palette: palette),
                                   _MediaMenuRow(
@@ -1265,7 +1873,7 @@ Future<void> showMediaViewerOverflowMenu({
                                                   controller.setCarouselEnabled,
                                               activeThumbColor: Colors.white,
                                               activeTrackColor:
-                                                  palette.sliderActive,
+                                                  palette.switchActiveTrack,
                                               inactiveThumbColor:
                                                   palette.textSecondary,
                                               inactiveTrackColor:
@@ -1281,7 +1889,7 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.info_outline_rounded,
-                                  title: 'Details',
+                                  title: SolariumStrings.tr('details'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onShowDetails();
@@ -1291,7 +1899,7 @@ Future<void> showMediaViewerOverflowMenu({
                                 _MediaMenuRow(
                                   palette: palette,
                                   icon: Icons.delete_outline_rounded,
-                                  title: 'Delete',
+                                  title: SolariumStrings.tr('delete'),
                                   onTap: () {
                                     Navigator.pop(dialogCtx);
                                     onDelete();
@@ -1372,7 +1980,7 @@ class _MediaMenuRow extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
-                  title,
+                  SolariumStrings.tx(title),
                   style: TextStyle(
                     color: palette.textPrimary,
                     fontSize: 14,

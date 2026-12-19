@@ -322,10 +322,10 @@ class HighlightsHubView extends StatelessWidget {
                     color: palette.accentPill,
                     borderRadius: BorderRadius.circular(99),
                   ),
-                  child: const Text(
+                  child: Text(
                     '12 stories',
                     style: TextStyle(
-                      color: Colors.white,
+                      color: palette.accentPillText,
                       fontSize: 12,
                       fontWeight: FontWeight.w900,
                     ),

@@ -29,7 +29,7 @@ class AlbumCoverArtwork extends StatelessWidget {
     }
     return _cachedCoverProviders[path] = ResizeImage(
       FileImage(File(path)),
-      width: 360,
+      width: 540,
     );
   }
 
@@ -41,9 +41,9 @@ class AlbumCoverArtwork extends StatelessWidget {
         : (album.customCover?.assetEntity ??
               album.coverAsset ??
               album.items.firstOrNull?.assetEntity);
-    final cachedPath =
-        (album.isCustomCoverLocked ? album.coverOverridePath : null) ??
-        album.cachedCoverPath;
+    final cachedPath = album.isCustomCoverLocked
+        ? album.coverOverridePath
+        : album.cachedCoverPath;
     final hasCachedPath = cachedPath != null && cachedPath.isNotEmpty;
     final cachedImage = hasCachedPath
         ? Image(
@@ -53,7 +53,7 @@ class AlbumCoverArtwork extends StatelessWidget {
             width: double.infinity,
             height: double.infinity,
             gaplessPlayback: true,
-            filterQuality: FilterQuality.medium,
+            filterQuality: FilterQuality.high,
             errorBuilder: (_, _, _) =>
                 liveCoverAsset != null ? const SizedBox.shrink() : fallback,
           )
@@ -69,7 +69,7 @@ class AlbumCoverArtwork extends StatelessWidget {
           DeviceAssetThumbnail(
             key: ValueKey('cover_${album.id}'),
             asset: liveCoverAsset,
-            size: 360,
+            size: 540,
             fit: BoxFit.cover,
             pinInCache: true,
             placeholder: const SizedBox.shrink(),
@@ -80,7 +80,7 @@ class AlbumCoverArtwork extends StatelessWidget {
       artwork = DeviceAssetThumbnail(
         key: ValueKey('cover_${album.id}'),
         asset: liveCoverAsset,
-        size: 360,
+        size: 540,
         fit: BoxFit.cover,
         pinInCache: true,
         placeholder: fallback,

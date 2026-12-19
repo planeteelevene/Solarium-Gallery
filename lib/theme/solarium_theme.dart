@@ -71,28 +71,38 @@ class SolariumPalette {
     final Color accent = settings.accentColor;
 
     final hsl = HSLColor.fromColor(accent);
-    final Color deepPill = hsl
-        .withLightness(isDark ? 0.36 : 0.45)
-        .toColor();
-    final Color iconBox = hsl
-        .withLightness(isDark ? 0.18 : 0.90)
-        .toColor();
-    final Color softText = hsl
-        .withLightness(isDark ? 0.77 : 0.38)
-        .toColor();
-    final Color sliderActive = hsl
-        .withLightness(isDark ? 0.80 : 0.56)
-        .toColor();
-    final Color sliderInactive = hsl
-        .withLightness(isDark ? 0.24 : 0.86)
-        .toColor();
+    final bool isWhiteAccent = hsl.lightness >= 0.90 && hsl.saturation <= 0.15;
+    final Color deepPill = isWhiteAccent
+        ? (isDark ? const Color(0xFFE4E4E7) : const Color(0xFF27272A))
+        : hsl.withLightness(isDark ? 0.36 : 0.45).toColor();
+    final Color pillText = isWhiteAccent
+        ? (isDark ? const Color(0xFF111114) : Colors.white)
+        : (deepPill.computeLuminance() > 0.6
+              ? const Color(0xFF111114)
+              : Colors.white);
+    final Color iconBox = isWhiteAccent
+        ? (isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7))
+        : hsl.withLightness(isDark ? 0.18 : 0.90).toColor();
+    final Color softText = isWhiteAccent
+        ? (isDark ? const Color(0xFFD4D4D8) : const Color(0xFF27272A))
+        : hsl.withLightness(isDark ? 0.77 : 0.38).toColor();
+    final Color sliderActive = isWhiteAccent
+        ? (isDark ? const Color(0xFFE4E4E7) : const Color(0xFF27272A))
+        : hsl.withLightness(isDark ? 0.80 : 0.56).toColor();
+    final Color sliderInactive = isWhiteAccent
+        ? (isDark ? const Color(0xFF333338) : const Color(0xFFD9D9DE))
+        : hsl.withLightness(isDark ? 0.24 : 0.86).toColor();
 
     final Color? customGrey = settings.surfaceGreyColor;
     if (isDark) {
       final bg = settings.amoledPitchBlack
           ? const Color(0xFF000000)
           : SolariumColors.bgPrimary;
-      final baseCard = customGrey ?? SolariumColors.cardSurface;
+      final baseCard =
+          customGrey ??
+          (isWhiteAccent
+              ? const Color(0xFF18181B)
+              : SolariumColors.cardSurface);
       final card = settings.amoledPitchBlack
           ? (customGrey != null
                 ? Color.lerp(const Color(0xFF080809), customGrey, 0.35)!
@@ -102,18 +112,26 @@ class SolariumPalette {
           ? Color.lerp(card, Colors.white, 0.08)!
           : (settings.amoledPitchBlack
                 ? const Color(0xFF111113)
-                : SolariumColors.surfaceElevated);
+                : (isWhiteAccent
+                      ? const Color(0xFF222226)
+                      : SolariumColors.surfaceElevated));
       final pill = customGrey != null
           ? Color.lerp(card, Colors.black, 0.22)!
           : (settings.amoledPitchBlack
                 ? const Color(0xFF0F0F11)
-                : SolariumColors.pillSurface);
+                : (isWhiteAccent
+                      ? const Color(0xFF141416)
+                      : SolariumColors.pillSurface));
       final divider = customGrey != null
           ? Color.lerp(card, Colors.white, 0.10)!
-          : SolariumColors.divider;
+          : (isWhiteAccent
+                ? const Color(0xFF26262A)
+                : SolariumColors.divider);
       final border = customGrey != null
           ? Color.lerp(card, Colors.white, 0.16)!
-          : SolariumColors.pillBorder;
+          : (isWhiteAccent
+                ? const Color(0xFF323237)
+                : SolariumColors.pillBorder);
       return SolariumPalette(
         isDark: true,
         background: bg,
@@ -122,45 +140,69 @@ class SolariumPalette {
         pill: pill,
         divider: divider,
         border: border,
-        accent: accent,
+        accent: isWhiteAccent ? const Color(0xFFE4E4E7) : accent,
         accentPill: deepPill,
-        accentPillText: Colors.white,
+        accentPillText: pillText,
         accentIconBg: iconBox,
         accentSoftText: softText,
-        textPrimary: SolariumColors.textPrimary,
-        textSecondary: SolariumColors.textSecondary,
+        textPrimary: isWhiteAccent
+            ? const Color(0xFFFFFFFF)
+            : SolariumColors.textPrimary,
+        textSecondary: isWhiteAccent
+            ? const Color(0xFFA1A1AA)
+            : SolariumColors.textSecondary,
         sliderActive: sliderActive,
         sliderInactive: sliderInactive,
       );
     }
 
-    final lightBg = customGrey != null
-        ? Color.lerp(const Color(0xFFF6F4FC), customGrey, 0.14)!
+    final baseLightBg = isWhiteAccent
+        ? const Color(0xFFF5F5F7)
         : const Color(0xFFF6F4FC);
+    final baseLightElevated = isWhiteAccent
+        ? const Color(0xFFECECEF)
+        : const Color(0xFFECE8F6);
+    final baseLightPill = isWhiteAccent
+        ? const Color(0xFFEAEAEF)
+        : const Color(0xFFEBE7F5);
+    final lightBg = customGrey != null
+        ? Color.lerp(baseLightBg, customGrey, 0.14)!
+        : baseLightBg;
     final lightCard = customGrey != null
         ? Color.lerp(const Color(0xFFFFFFFF), customGrey, 0.12)!
         : const Color(0xFFFFFFFF);
     final lightElevated = customGrey != null
-        ? Color.lerp(const Color(0xFFECE8F6), customGrey, 0.22)!
-        : const Color(0xFFECE8F6);
+        ? Color.lerp(baseLightElevated, customGrey, 0.22)!
+        : baseLightElevated;
     final lightPill = customGrey != null
-        ? Color.lerp(const Color(0xFFEBE7F5), customGrey, 0.20)!
-        : const Color(0xFFEBE7F5);
+        ? Color.lerp(baseLightPill, customGrey, 0.20)!
+        : baseLightPill;
+    final effectiveLightAccent = isWhiteAccent
+        ? const Color(0xFF141416)
+        : accent;
     return SolariumPalette(
       isDark: false,
       background: lightBg,
       card: lightCard,
       elevated: lightElevated,
       pill: lightPill,
-      divider: const Color(0xFFE3DDF0),
-      border: const Color(0xFFD6CEE9),
-      accent: accent,
-      accentPill: accent,
-      accentPillText: Colors.white,
+      divider: isWhiteAccent
+          ? const Color(0xFFE0E0E5)
+          : const Color(0xFFE3DDF0),
+      border: isWhiteAccent
+          ? const Color(0xFFD1D1D8)
+          : const Color(0xFFD6CEE9),
+      accent: effectiveLightAccent,
+      accentPill: deepPill,
+      accentPillText: pillText,
       accentIconBg: iconBox,
       accentSoftText: softText,
-      textPrimary: const Color(0xFF14111C),
-      textSecondary: const Color(0xFF635D74),
+      textPrimary: isWhiteAccent
+          ? const Color(0xFF111114)
+          : const Color(0xFF14111C),
+      textSecondary: isWhiteAccent
+          ? const Color(0xFF63636B)
+          : const Color(0xFF635D74),
       sliderActive: sliderActive,
       sliderInactive: sliderInactive,
     );
@@ -169,6 +211,14 @@ class SolariumPalette {
 
 extension SolariumMenuSurface on SolariumPalette {
   Color get menuSurface => isDark ? const Color(0xFF1B1B1E) : card;
+
+  Color get switchActiveTrack {
+    final hsl = HSLColor.fromColor(sliderActive);
+    if (hsl.saturation <= 0.12) {
+      return isDark ? const Color(0xFF52525B) : const Color(0xFF3F3F46);
+    }
+    return sliderActive;
+  }
 }
 
 class SolariumTheme {
@@ -208,14 +258,46 @@ class SolariumTheme {
       displayColor: palette.textPrimary,
     );
 
+    final accentHsl = HSLColor.fromColor(settings.accentColor);
+    final isWhiteAccent =
+        accentHsl.lightness >= 0.90 && accentHsl.saturation <= 0.15;
     final generatedScheme = ColorScheme.fromSeed(
       seedColor: palette.accent,
       brightness: palette.isDark ? Brightness.dark : Brightness.light,
+      dynamicSchemeVariant: isWhiteAccent
+          ? DynamicSchemeVariant.monochrome
+          : DynamicSchemeVariant.tonalSpot,
       surface: palette.background,
       primary: palette.accent,
     );
-    final scheme = (palette.isDark && settings.amoledPitchBlack)
+    final schemeBase = isWhiteAccent
         ? generatedScheme.copyWith(
+            primary: palette.isDark ? Colors.white : const Color(0xFF141416),
+            onPrimary: palette.isDark ? const Color(0xFF111114) : Colors.white,
+            primaryContainer: palette.isDark
+                ? const Color(0xFF2C2C31)
+                : const Color(0xFFE4E4E9),
+            onPrimaryContainer: palette.isDark
+                ? Colors.white
+                : const Color(0xFF111114),
+            secondary: palette.isDark
+                ? const Color(0xFFD4D4D8)
+                : const Color(0xFF3F3F46),
+            onSecondary:
+                palette.isDark ? const Color(0xFF111114) : Colors.white,
+            secondaryContainer: palette.isDark
+                ? const Color(0xFF26262A)
+                : const Color(0xFFEAEAEF),
+            onSecondaryContainer: palette.isDark
+                ? Colors.white
+                : const Color(0xFF111114),
+          )
+        : generatedScheme.copyWith(
+            primary: palette.accentPill,
+            onPrimary: palette.accentPillText,
+          );
+    final scheme = (palette.isDark && settings.amoledPitchBlack)
+        ? schemeBase.copyWith(
             surface: palette.background,
             surfaceDim: Colors.black,
             surfaceBright: const Color(0xFF16161A),
@@ -226,10 +308,10 @@ class SolariumTheme {
             surfaceContainerHighest: const Color(0xFF151518),
             surfaceTint: Colors.transparent,
           )
-        : generatedScheme.copyWith(
+        : schemeBase.copyWith(
             surface: palette.isDark
                 ? palette.background
-                : generatedScheme.surface,
+                : schemeBase.surface,
             surfaceTint: Colors.transparent,
           );
 

@@ -921,7 +921,7 @@ class DeviceThumbnailCache {
     AssetEntity asset, {
     int width = 96,
     int? height,
-    int quality = 80,
+    int quality = 88,
   }) async {
     final requestedHeight = height ?? width;
     final key = '${asset.id}_${width}x$requestedHeight';

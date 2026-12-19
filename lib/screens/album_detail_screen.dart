@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
@@ -1435,8 +1436,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                           _DetailMediaFilter.videos: 'Videos',
                           _DetailMediaFilter.gifs: 'GIFs',
                           _DetailMediaFilter.raw: 'RAW',
-                          _DetailMediaFilter.screenshots: 'Screenshots',
-                          _DetailMediaFilter.favorites: 'Favourites',
+                          _DetailMediaFilter.screenshots: SolariumStrings.tr(
+                            'screenshots',
+                          ),
+                          _DetailMediaFilter.favorites: SolariumStrings.tr(
+                            'favourites',
+                          ),
                         }.entries)
                           ChoiceChip(
                             label: Text(entry.value),
@@ -1445,7 +1450,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                             backgroundColor: palette.pill,
                             labelStyle: TextStyle(
                               color: _mediaFilter == entry.key
-                                  ? Colors.white
+                                  ? palette.accentPillText
                                   : palette.textPrimary,
                               fontWeight: FontWeight.w700,
                             ),
@@ -1613,13 +1618,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                       spacing: 8,
                       children: [
                         ChoiceChip(
-                          label: const Text('Newest first'),
+                          label: Text(SolariumStrings.tr('newest_first')),
                           selected: _sortOrder == _DetailSortOrder.newestFirst,
                           selectedColor: palette.accentPill,
                           backgroundColor: palette.pill,
                           labelStyle: TextStyle(
                             color: _sortOrder == _DetailSortOrder.newestFirst
-                                ? Colors.white
+                                ? palette.accentPillText
                                 : palette.textPrimary,
                             fontWeight: FontWeight.w700,
                           ),
@@ -1632,13 +1637,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                           },
                         ),
                         ChoiceChip(
-                          label: const Text('Oldest first'),
+                          label: Text(SolariumStrings.tr('oldest_first')),
                           selected: _sortOrder == _DetailSortOrder.oldestFirst,
                           selectedColor: palette.accentPill,
                           backgroundColor: palette.pill,
                           labelStyle: TextStyle(
                             color: _sortOrder == _DetailSortOrder.oldestFirst
-                                ? Colors.white
+                                ? palette.accentPillText
                                 : palette.textPrimary,
                             fontWeight: FontWeight.w700,
                           ),
@@ -2027,7 +2032,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                               backgroundColor: palette.elevated.withValues(
                                 alpha: 0.92,
                               ),
-                              iconColor: palette.textPrimary,
+                              iconColor: palette.textSecondary,
                               onTap: _exitSelectionMode,
                             ),
                           const Spacer(),
@@ -2045,7 +2050,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                     icon: Icons.arrow_upward_rounded,
                                     backgroundColor: palette.elevated
                                         .withValues(alpha: 0.92),
-                                    iconColor: palette.textPrimary,
+                                    iconColor: palette.textSecondary,
                                     onTap: () {
                                       HapticFeedback.lightImpact();
                                       _scrollController.animateTo(
@@ -2070,8 +2075,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                 ? palette.accentPill
                                 : palette.elevated.withValues(alpha: 0.92),
                             iconColor: _isSearching
-                                ? Colors.white
-                                : palette.textPrimary,
+                                ? palette.accentPillText
+                                : palette.textSecondary,
                             onTap: () {
                               setState(() {
                                 _isSearching = !_isSearching;
@@ -2096,7 +2101,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                             backgroundColor: palette.elevated.withValues(
                               alpha: 0.92,
                             ),
-                            iconColor: palette.textPrimary,
+                            iconColor: palette.textSecondary,
                             onTap: () => _openFolderMenu(ctrl, palette, album),
                           ),
                         ],
@@ -2496,7 +2501,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                               backgroundColor: palette.elevated.withValues(
                                 alpha: 0.92,
                               ),
-                              iconColor: palette.textPrimary,
+                              iconColor: palette.textSecondary,
                               onTap: () => Navigator.of(context).pop(),
                             ),
                             _CircleIconButton(
@@ -2505,7 +2510,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                   'asset/album_options_icon.png',
                                   width: 22,
                                   height: 22,
-                                  color: palette.textPrimary,
+                                  color: palette.textSecondary,
                                   colorBlendMode: BlendMode.srcIn,
                                   filterQuality: FilterQuality.medium,
                                 ),
@@ -2513,7 +2518,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                               backgroundColor: palette.elevated.withValues(
                                 alpha: 0.92,
                               ),
-                              iconColor: palette.textPrimary,
+                              iconColor: palette.textSecondary,
                               onTap: () => _showAlbumActionMenu(
                                 ctrl: ctrl,
                                 palette: palette,
@@ -2591,8 +2596,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     thumbnailSize:
                         mosaicActive &&
                             _MosaicGridDelegate.isFeatureIndex(index, gridCols)
-                        ? 480
-                        : (gridCols >= 6 ? 180 : (gridCols >= 4 ? 260 : 360)),
+                        ? 640
+                        : (gridCols >= 6 ? 240 : (gridCols >= 4 ? 360 : 540)),
                   ),
                   if (_selectionMode)
                     IgnorePointer(
@@ -2839,8 +2844,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                   ),
                   child: Text(
                     album.shortBadgeCount,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: palette.accentPillText,
                       fontSize: 10.5,
                       fontWeight: FontWeight.w800,
                     ),
@@ -3208,9 +3213,9 @@ class _DensityModePill extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           child: Text(
-            label,
+            SolariumStrings.tx(label),
             style: TextStyle(
-              color: selected ? Colors.white : palette.textPrimary,
+              color: selected ? palette.accentPillText : palette.textPrimary,
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
             ),
@@ -3369,13 +3374,13 @@ class _DetailActionPill extends StatelessWidget {
               Icon(
                 icon,
                 size: 16,
-                color: isActive ? Colors.white : palette.textPrimary,
+                color: isActive ? palette.accentPillText : palette.textPrimary,
               ),
               const SizedBox(width: 6),
               Text(
-                label,
+                SolariumStrings.tx(label),
                 style: TextStyle(
-                  color: isActive ? Colors.white : palette.textPrimary,
+                  color: isActive ? palette.accentPillText : palette.textPrimary,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
                 ),

@@ -888,7 +888,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   currentPath: _subtitlePath,
                   onSelect: _applySubtitle,
                 );
-                if (sheetContext.mounted) Navigator.pop(sheetContext);
               },
             ),
             ListTile(
@@ -906,7 +905,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                   currentPath: _subtitlePath,
                   onSelect: _applySubtitle,
                 );
-                if (sheetContext.mounted) Navigator.pop(sheetContext);
               },
             ),
             ListTile(
@@ -1910,15 +1908,19 @@ class _VideoPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = active
+        ? (scheme.primary.computeLuminance() > 0.55
+              ? const Color(0xFF111114)
+              : scheme.onPrimary)
+        : Colors.white;
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: onTap == null
           ? null
           : (_) => HapticFeedback.selectionClick(),
       child: Material(
-        color: active
-            ? Theme.of(context).colorScheme.primary
-            : const Color(0xFF1E1E24),
+        color: active ? scheme.primary : const Color(0xFF1E1E24),
         borderRadius: _radius,
         child: InkWell(
           borderRadius: _radius,
@@ -1938,15 +1940,15 @@ class _VideoPill extends StatelessWidget {
                     flipIconHorizontally
                         ? Transform.flip(
                             flipX: true,
-                            child: Icon(icon, color: Colors.white, size: 18),
+                            child: Icon(icon, color: foreground, size: 18),
                           )
-                        : Icon(icon, color: Colors.white, size: 18),
+                        : Icon(icon, color: foreground, size: 18),
                     if (label.isNotEmpty) ...[
                       const SizedBox(width: 3),
                       Text(
                         label,
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: foreground,
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
                         ),
