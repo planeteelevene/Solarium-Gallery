@@ -2058,13 +2058,31 @@ class GalleryController extends ChangeNotifier {
   }
 
   // Drag-and-drop reordering and folder grouping
-  void reorderAlbumById(String draggedId, String targetId) {
+  void reorderAlbumById(
+    String draggedId,
+    String targetId, {
+    bool insertAfter = false,
+    bool insertAtRowStart = false,
+    int? gridColumns,
+  }) {
     if (draggedId == targetId) return;
     final oldIdx = _albums.indexWhere((a) => a.id == draggedId);
-    final newIdx = _albums.indexWhere((a) => a.id == targetId);
-    if (oldIdx == -1 || newIdx == -1) return;
+    final targetIdx = _albums.indexWhere((a) => a.id == targetId);
+    if (oldIdx == -1 || targetIdx == -1) return;
+    final targetRowStart = insertAtRowStart && gridColumns != null && gridColumns > 1
+        ? (targetIdx ~/ gridColumns) * gridColumns
+        : targetIdx;
     final moved = _albums.removeAt(oldIdx);
-    _albums.insert(newIdx, moved);
+    final adjustedTargetIdx = _albums.indexWhere((a) => a.id == targetId);
+    final int insertIdx;
+    if (insertAtRowStart) {
+      insertIdx = oldIdx < targetRowStart ? targetRowStart - 1 : targetRowStart;
+    } else if (insertAfter) {
+      insertIdx = adjustedTargetIdx + 1;
+    } else {
+      insertIdx = adjustedTargetIdx;
+    }
+    _albums.insert(insertIdx.clamp(0, _albums.length), moved);
     _albumSortMode = AlbumSortMode.custom;
     _persistAlbumArrangement();
     notifyListeners();

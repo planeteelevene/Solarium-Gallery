@@ -387,154 +387,126 @@ Future<void> showBackupRestoreSheet({
   await showModalBottomSheet<void>(
     context: context,
     backgroundColor: palette.menuSurface,
+    clipBehavior: Clip.antiAlias,
     isScrollControlled: true,
+    shape: _kOptionsSheetShape,
     builder: (sheetCtx) => ListenableBuilder(
       listenable: controller,
       builder: (sheetCtx, _) {
         final settings = controller.settings;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  SolariumStrings.tx('Backup & Restore'),
-                  style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: palette.card,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: palette.border.withValues(alpha: 0.7),
-                      width: 0.8,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _MoreOptionRow(
-                        palette: palette,
-                        icon: Icons.folder_outlined,
-                        title: 'Auto-copy to a folder',
-                        onTap: () async {
-                          if (!await ensureAccess()) return;
-                          final picked = await pickFolder();
-                          if (picked == null) return;
-                          final ok = await controller.enableAutoCopy(
-                            picked.path,
-                          );
-                          if (context.mounted) {
-                            showSolariumToast(
-                              context,
-                              ok
-                                  ? 'Auto-copy enabled (${picked.path})'
-                                  : 'Could not write to ${picked.path}',
-                            );
-                          }
-                        },
-                      ),
-                      _RowDivider(palette: palette),
-                      _MoreOptionRow(
-                        palette: palette,
-                        icon: Icons.cloud_upload_outlined,
-                        title: SolariumStrings.tr('save_copy_now'),
-                        onTap: () async {
-                          if (!await ensureAccess()) return;
-                          final path = await controller
-                              .exportBackupToDesignatedFolder();
-                          if (context.mounted) {
-                            showSolariumToast(
-                              context,
-                              path != null
-                                  ? 'Backup saved to $path'
-                                  : 'Could not save backup copy',
-                            );
-                          }
-                        },
-                      ),
-                      if (settings.autoCopyEnabled) ...[
-                        _RowDivider(palette: palette),
-                        _MoreOptionRow(
-                          palette: palette,
-                          icon: Icons.cloud_off_outlined,
-                          title: SolariumStrings.tr('turn_off_auto_copy'),
-                          onTap: () {
-                            controller.disableAutoCopy();
-                            if (context.mounted) {
-                              showSolariumToast(
-                                context,
-                                'Auto-copy turned off',
-                              );
-                            }
-                          },
-                        ),
-                      ],
-                      _RowDivider(palette: palette),
-                      _MoreOptionRow(
-                        palette: palette,
-                        icon: Icons.upload_file_outlined,
-                        title: SolariumStrings.tr('export_everything'),
-                        onTap: () async {
-                          if (!await ensureAccess()) return;
-                          final picked = await pickFolder();
-                          if (picked == null) return;
-                          await controller.setBackupFolder(picked.path);
-                          final savedPath = await controller
-                              .exportBackupToDesignatedFolder(
-                                folderPath: picked.path,
-                              );
-                          if (context.mounted) {
-                            showSolariumToast(
-                              context,
-                              savedPath != null
-                                  ? 'Backup saved to $savedPath'
-                                  : 'Failed to save backup file',
-                            );
-                          }
-                        },
-                      ),
-                      _RowDivider(palette: palette),
-                      _MoreOptionRow(
-                        palette: palette,
-                        icon: Icons.file_download_outlined,
-                        title: SolariumStrings.tr('import_everything'),
-                        onTap: importFlow,
-                      ),
-                      _RowDivider(palette: palette),
-                      _MoreOptionRow(
-                        palette: palette,
-                        icon: Icons.cloud_download_outlined,
-                        title: SolariumStrings.tr('restore_from_copy'),
-                        onTap: () async {
-                          if (!await ensureAccess()) return;
-                          final ok = await controller
-                              .restoreFromSavedBackupFile();
-                          if (!context.mounted) return;
-                          if (ok) {
-                            showSolariumToast(
-                              context,
-                              'Backup restored',
-                            );
-                          } else {
-                            await importFlow();
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+        return _OptionsSheetContent(
+          palette: palette,
+          title: SolariumStrings.tx('Backup & Restore'),
+          children: [
+            _MoreOptionRow(
+              palette: palette,
+              icon: Icons.folder_outlined,
+              title: 'Auto-copy to a folder',
+              onTap: () async {
+                if (!await ensureAccess()) return;
+                final picked = await pickFolder();
+                if (picked == null) return;
+                final ok = await controller.enableAutoCopy(
+                  picked.path,
+                );
+                if (context.mounted) {
+                  showSolariumToast(
+                    context,
+                    ok
+                        ? 'Auto-copy enabled (${picked.path})'
+                        : 'Could not write to ${picked.path}',
+                  );
+                }
+              },
             ),
-          ),
+            _RowDivider(palette: palette),
+            _MoreOptionRow(
+              palette: palette,
+              icon: Icons.cloud_upload_outlined,
+              title: SolariumStrings.tr('save_copy_now'),
+              onTap: () async {
+                if (!await ensureAccess()) return;
+                final path = await controller
+                    .exportBackupToDesignatedFolder();
+                if (context.mounted) {
+                  showSolariumToast(
+                    context,
+                    path != null
+                        ? 'Backup saved to $path'
+                        : 'Could not save backup copy',
+                  );
+                }
+              },
+            ),
+            if (settings.autoCopyEnabled) ...[
+              _RowDivider(palette: palette),
+              _MoreOptionRow(
+                palette: palette,
+                icon: Icons.cloud_off_outlined,
+                title: SolariumStrings.tr('turn_off_auto_copy'),
+                onTap: () {
+                  controller.disableAutoCopy();
+                  if (context.mounted) {
+                    showSolariumToast(
+                      context,
+                      'Auto-copy turned off',
+                    );
+                  }
+                },
+              ),
+            ],
+            _RowDivider(palette: palette),
+            _MoreOptionRow(
+              palette: palette,
+              icon: Icons.upload_file_outlined,
+              title: SolariumStrings.tr('export_everything'),
+              onTap: () async {
+                if (!await ensureAccess()) return;
+                final picked = await pickFolder();
+                if (picked == null) return;
+                await controller.setBackupFolder(picked.path);
+                final savedPath = await controller
+                    .exportBackupToDesignatedFolder(
+                      folderPath: picked.path,
+                    );
+                if (context.mounted) {
+                  showSolariumToast(
+                    context,
+                    savedPath != null
+                        ? 'Backup saved to $savedPath'
+                        : 'Failed to save backup file',
+                  );
+                }
+              },
+            ),
+            _RowDivider(palette: palette),
+            _MoreOptionRow(
+              palette: palette,
+              icon: Icons.file_download_outlined,
+              title: SolariumStrings.tr('import_everything'),
+              onTap: importFlow,
+            ),
+            _RowDivider(palette: palette),
+            _MoreOptionRow(
+              palette: palette,
+              icon: Icons.cloud_download_outlined,
+              title: SolariumStrings.tr('restore_from_copy'),
+              onTap: () async {
+                if (!await ensureAccess()) return;
+                final ok = await controller
+                    .restoreFromSavedBackupFile();
+                if (!context.mounted) return;
+                if (ok) {
+                  showSolariumToast(
+                    context,
+                    'Backup restored',
+                  );
+                } else {
+                  await importFlow();
+                }
+              },
+            ),
+          ],
         );
       },
     ),
@@ -554,117 +526,138 @@ Future<void> showMoreOptionsSheet({
     backgroundColor: palette.menuSurface,
     clipBehavior: Clip.antiAlias,
     isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
+    shape: _kOptionsSheetShape,
     builder: (sheetCtx) {
       return ListenableBuilder(
         listenable: controller,
         builder: (menuContext, _) {
-          final groupColor = palette.elevated;
-
-          return SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: palette.textSecondary.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'More options',
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontSize: 17.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Material(
-                    color: groupColor,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      side: BorderSide(
-                        color: palette.divider.withValues(alpha: 0.8),
-                        width: 0.6,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _MoreOptionRow(
-                          palette: palette,
-                          icon: Icons.grid_view_outlined,
-                          title: 'Customise Navigation Bar',
-                          trailingDot: controller.showNavigationHint,
-                          onTap: () {
-                            controller.dismissNavigationHint();
-                            Navigator.pop(sheetCtx);
-                            showCustomiseNavBarSheet(
-                              context: context,
-                              controller: controller,
-                              palette: palette,
-                            );
-                          },
-                        ),
-                        _RowDivider(palette: palette),
-                        _MoreOptionRow(
-                          palette: palette,
-                          icon: Icons.pie_chart_outline_rounded,
-                          title: 'Storage & Gallery Insights',
-                          onTap: () {
-                            Navigator.pop(sheetCtx);
-                            if (onOpenStorageInsights != null) {
-                              onOpenStorageInsights();
-                            } else {
-                              onOpenSettings();
-                            }
-                          },
-                        ),
-                        _RowDivider(palette: palette),
-                        _MoreOptionRow(
-                          palette: palette,
-                          icon: Icons.cloud_upload_outlined,
-                          title: 'Backup & Restore',
-                          onTap: () {
-                            Navigator.pop(sheetCtx);
-                            if (onOpenBackupRestore != null) {
-                              onOpenBackupRestore();
-                            } else {
-                              onOpenSettings();
-                            }
-                          },
-                        ),
-                        _RowDivider(palette: palette),
-                        _MoreOptionRow(
-                          palette: palette,
-                          icon: Icons.settings_outlined,
-                          title: 'Settings',
-                          onTap: () {
-                            Navigator.pop(sheetCtx);
-                            onOpenSettings();
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+          return _OptionsSheetContent(
+            palette: palette,
+            title: SolariumStrings.tx('More options'),
+            children: [
+              _MoreOptionRow(
+                palette: palette,
+                icon: Icons.grid_view_outlined,
+                title: 'Customise Navigation Bar',
+                trailingDot: controller.showNavigationHint,
+                onTap: () {
+                  controller.dismissNavigationHint();
+                  Navigator.pop(sheetCtx);
+                  showCustomiseNavBarSheet(
+                    context: context,
+                    controller: controller,
+                    palette: palette,
+                  );
+                },
               ),
-            ),
+              _RowDivider(palette: palette),
+              _MoreOptionRow(
+                palette: palette,
+                icon: Icons.pie_chart_outline_rounded,
+                title: 'Storage & Gallery Insights',
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  if (onOpenStorageInsights != null) {
+                    onOpenStorageInsights();
+                  } else {
+                    onOpenSettings();
+                  }
+                },
+              ),
+              _RowDivider(palette: palette),
+              _MoreOptionRow(
+                palette: palette,
+                icon: Icons.cloud_upload_outlined,
+                title: 'Backup & Restore',
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  if (onOpenBackupRestore != null) {
+                    onOpenBackupRestore();
+                  } else {
+                    onOpenSettings();
+                  }
+                },
+              ),
+              _RowDivider(palette: palette),
+              _MoreOptionRow(
+                palette: palette,
+                icon: Icons.settings_outlined,
+                title: 'Settings',
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  onOpenSettings();
+                },
+              ),
+            ],
           );
         },
       );
     },
   );
+}
+
+const _kOptionsSheetShape = RoundedRectangleBorder(
+  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+);
+
+class _OptionsSheetContent extends StatelessWidget {
+  const _OptionsSheetContent({
+    required this.palette,
+    required this.title,
+    required this.children,
+  });
+
+  final SolariumPalette palette;
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: palette.textSecondary.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              title,
+              style: TextStyle(
+                color: palette.textPrimary,
+                fontSize: 17.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 16),
+            Material(
+              color: palette.elevated,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: BorderSide(
+                  color: palette.divider.withValues(alpha: 0.8),
+                  width: 0.6,
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: children,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _MoreOptionRow extends StatelessWidget {
@@ -746,6 +739,9 @@ Future<void> showCustomiseNavBarSheet({
   await showModalBottomSheet<void>(
     context: context,
     backgroundColor: palette.menuSurface,
+    clipBehavior: Clip.antiAlias,
+    isScrollControlled: true,
+    shape: _kOptionsSheetShape,
     builder: (context) => ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
@@ -779,129 +775,99 @@ Future<void> showCustomiseNavBarSheet({
           MainNavTab.vault => NavIconMotionKind.vault,
         };
 
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Customise Navigation Bar',
+        return _OptionsSheetContent(
+          palette: palette,
+          title: SolariumStrings.tx('Customise Navigation Bar'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Drag destinations to reorder the bottom navigation bar',
                   style: TextStyle(
-                    color: palette.textPrimary,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
+                    color: palette.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: palette.card,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: palette.border.withValues(alpha: 0.7),
-                      width: 0.8,
+              ),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 460),
+              child: ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                itemCount: options.length,
+                onReorder: (oldIndex, newIndex) {
+                  HapticFeedback.mediumImpact();
+                  if (newIndex > oldIndex) newIndex -= 1;
+                  final movedTab = options[oldIndex];
+                  final next = [...options]..removeAt(oldIndex);
+                  next.insert(newIndex, movedTab);
+                  HapticFeedback.lightImpact();
+                  controller.setNavigationOrder(next);
+                },
+                itemBuilder: (context, index) {
+                  final tab = options[index];
+                  final isOn = visible.contains(tab);
+                  return ListTile(
+                    key: ValueKey(tab),
+                    leading: SizedBox(
+                      width: 32,
+                      height: 32,
+                      child: Center(
+                        child: AnimatedNavIcon(
+                          kind: motionKind(tab),
+                          icon: icon(tab),
+                          color: palette.accentSoftText,
+                          size: 21,
+                          isActive: true,
+                        ),
+                      ),
                     ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-                        child: Text(
-                          'Drag destinations to reorder the bottom navigation bar',
-                          style: TextStyle(
-                            color: palette.textSecondary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
+                    title: Text(
+                      label(tab),
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (tab != MainNavTab.albums)
+                          Transform.scale(
+                            scale: 0.82,
+                            child: Switch(
+                              value: isOn,
+                              onChanged: (_) =>
+                                  controller.toggleNavTabVisibility(tab),
+                              activeThumbColor: Colors.white,
+                              activeTrackColor: palette.switchActiveTrack,
+                              inactiveThumbColor: palette.textSecondary,
+                              inactiveTrackColor: palette.card,
+                            ),
+                          ),
+                        const SizedBox(width: 4),
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(
+                              Icons.drag_handle_rounded,
+                              color: palette.textSecondary,
+                            ),
                           ),
                         ),
-                      ),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 460),
-                        child: ReorderableListView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          buildDefaultDragHandles: false,
-                          itemCount: options.length,
-                          onReorder: (oldIndex, newIndex) {
-                            HapticFeedback.mediumImpact();
-                            if (newIndex > oldIndex) newIndex -= 1;
-                            final movedTab = options[oldIndex];
-                            final next = [...options]..removeAt(oldIndex);
-                            next.insert(newIndex, movedTab);
-                            HapticFeedback.lightImpact();
-                            controller.setNavigationOrder(next);
-                          },
-                          itemBuilder: (context, index) {
-                            final tab = options[index];
-                            final isOn = visible.contains(tab);
-                            return ListTile(
-                              key: ValueKey(tab),
-                              leading: SizedBox(
-                                width: 32,
-                                height: 32,
-                                child: Center(
-                                  child: AnimatedNavIcon(
-                                    kind: motionKind(tab),
-                                    icon: icon(tab),
-                                    color: palette.accentSoftText,
-                                    size: 21,
-                                    isActive: true,
-                                  ),
-                                ),
-                              ),
-                              title: Text(
-                                label(tab),
-                                style: TextStyle(
-                                  color: palette.textPrimary,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (tab != MainNavTab.albums)
-                                    Transform.scale(
-                                      scale: 0.82,
-                                      child: Switch(
-                                        value: isOn,
-                                        onChanged: (_) => controller
-                                            .toggleNavTabVisibility(tab),
-                                        activeThumbColor: Colors.white,
-                                        activeTrackColor:
-                                            palette.switchActiveTrack,
-                                        inactiveThumbColor:
-                                            palette.textSecondary,
-                                        inactiveTrackColor: palette.elevated,
-                                      ),
-                                    ),
-                                  const SizedBox(width: 4),
-                                  ReorderableDragStartListener(
-                                    index: index,
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(6),
-                                      child: Icon(
-                                        Icons.drag_handle_rounded,
-                                        color: palette.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
+          ],
         );
       },
     ),

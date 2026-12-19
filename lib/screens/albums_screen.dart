@@ -31,7 +31,7 @@ Route<T> _fadeAlbumRoute<T>(Widget page) => PageRouteBuilder<T>(
   pageBuilder: (_, _, _) => page,
 );
 
-enum _AlbumDropZone { none, group, reorder }
+enum _AlbumDropZone { none, group, reorderLeft, reorderRight, reorderTop }
 
 class AlbumsScreen extends StatefulWidget {
   const AlbumsScreen({super.key, required this.controller});
@@ -2954,9 +2954,16 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                 setState(() => _isDraggingAlbum = false);
                               }
                             },
-                            onReorderOnto: (draggedId) {
+                            onReorderOnto: (draggedId, zone) {
                               HapticFeedback.lightImpact();
-                              ctrl.reorderAlbumById(draggedId, album.id);
+                              ctrl.reorderAlbumById(
+                                draggedId,
+                                album.id,
+                                insertAfter: zone == _AlbumDropZone.reorderRight,
+                                insertAtRowStart:
+                                    zone == _AlbumDropZone.reorderTop,
+                                gridColumns: ctrl.albumGridColumns,
+                              );
                             },
                             onGroupOnto: (draggedId) {
                               HapticFeedback.mediumImpact();
@@ -4718,7 +4725,7 @@ class _DraggableAlbumGridTile extends StatefulWidget {
   final VoidCallback onLongPress;
   final VoidCallback onDragStarted;
   final VoidCallback onDragEnded;
-  final ValueChanged<String> onReorderOnto;
+  final void Function(String draggedId, _AlbumDropZone zone) onReorderOnto;
   final ValueChanged<String> onGroupOnto;
 
   @override
@@ -4728,7 +4735,6 @@ class _DraggableAlbumGridTile extends StatefulWidget {
 
 class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
   _AlbumDropZone _dropZone = _AlbumDropZone.none;
-  bool _reorderLeftEdge = true;
 
   _AlbumDropZone _resolveZone(Offset globalOffset) {
     final box = context.findRenderObject() as RenderBox?;
@@ -4736,19 +4742,20 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
     final local = box.globalToLocal(globalOffset);
     final ratioX = (local.dx / box.size.width).clamp(0.0, 1.0);
     final ratioY = (local.dy / box.size.height).clamp(0.0, 1.0);
-    final centreDistance = Offset(ratioX - 0.5, ratioY - 0.5).distance;
-    // The centre/body is the grouping target. Reordering is reserved for a
-    // narrow outer edge so users never need to nudge a card into a corner.
-    if (centreDistance <= 0.46) return _AlbumDropZone.group;
-    if (ratioX < 0.10) {
-      _reorderLeftEdge = true;
-      return _AlbumDropZone.reorder;
+    const edgeThreshold = 0.22;
+    final distLeft = ratioX;
+    final distRight = 1.0 - ratioX;
+    final distTop = ratioY;
+    final distSide = distLeft <= distRight ? distLeft : distRight;
+    final minEdgeDist = distTop <= distSide ? distTop : distSide;
+    if (minEdgeDist > edgeThreshold) return _AlbumDropZone.group;
+    if (distTop <= distLeft && distTop <= distRight) {
+      return _AlbumDropZone.reorderTop;
     }
-    if (ratioX > 0.90) {
-      _reorderLeftEdge = false;
-      return _AlbumDropZone.reorder;
+    if (distLeft <= distRight) {
+      return _AlbumDropZone.reorderLeft;
     }
-    return _AlbumDropZone.group;
+    return _AlbumDropZone.reorderRight;
   }
 
   @override
@@ -4773,8 +4780,10 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
             ? _resolveZone(details.offset)
             : _dropZone;
         setState(() => _dropZone = _AlbumDropZone.none);
-        if (zone == _AlbumDropZone.reorder) {
-          widget.onReorderOnto(details.data);
+        if (zone == _AlbumDropZone.reorderLeft ||
+            zone == _AlbumDropZone.reorderRight ||
+            zone == _AlbumDropZone.reorderTop) {
+          widget.onReorderOnto(details.data, zone);
         } else {
           widget.onGroupOnto(details.data);
         }
@@ -4834,19 +4843,29 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
               ),
             ),
           );
-        } else if (isTargeted && _dropZone == _AlbumDropZone.reorder) {
+        } else if (isTargeted &&
+            (_dropZone == _AlbumDropZone.reorderLeft ||
+                _dropZone == _AlbumDropZone.reorderRight ||
+                _dropZone == _AlbumDropZone.reorderTop)) {
+          final isTop = _dropZone == _AlbumDropZone.reorderTop;
           wrapped = IgnorePointer(
             child: Stack(
               fit: StackFit.expand,
               children: [
                 tile,
                 Align(
-                  alignment: _reorderLeftEdge
-                      ? Alignment.centerLeft
-                      : Alignment.centerRight,
+                  alignment: switch (_dropZone) {
+                    _AlbumDropZone.reorderLeft => Alignment.centerLeft,
+                    _AlbumDropZone.reorderRight => Alignment.centerRight,
+                    _AlbumDropZone.reorderTop => Alignment.topCenter,
+                    _ => Alignment.centerLeft,
+                  },
                   child: Container(
-                    width: 4,
-                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    width: isTop ? null : 4,
+                    height: isTop ? 4 : null,
+                    margin: isTop
+                        ? const EdgeInsets.symmetric(horizontal: 4)
+                        : const EdgeInsets.symmetric(vertical: 4),
                     decoration: BoxDecoration(
                       color: widget.palette.sliderActive,
                       borderRadius: BorderRadius.circular(2),

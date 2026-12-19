@@ -281,6 +281,7 @@ class AlbumSelectionActionBar extends StatelessWidget {
     required this.onMove,
     required this.onCopy,
     required this.onShare,
+    this.onDetails,
     required this.onFavourite,
     required this.onRename,
     required this.onDelete,
@@ -292,6 +293,7 @@ class AlbumSelectionActionBar extends StatelessWidget {
   final VoidCallback onMove;
   final VoidCallback onCopy;
   final VoidCallback onShare;
+  final VoidCallback? onDetails;
   final VoidCallback onFavourite;
   final VoidCallback onRename;
   final VoidCallback onDelete;
@@ -330,6 +332,14 @@ class AlbumSelectionActionBar extends StatelessWidget {
           color: palette.textPrimary,
           onTap: onShare,
         ),
+        if (canRename && onDetails != null)
+          _BarActionItem(
+            backgroundColor: barColor,
+            icon: Icons.info_outline_rounded,
+            label: 'Details',
+            color: palette.textPrimary,
+            onTap: onDetails,
+          ),
         if (canRename || onRenameBatch != null)
           _BarActionItem(
             backgroundColor: barColor,

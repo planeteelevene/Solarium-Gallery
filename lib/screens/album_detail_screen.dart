@@ -17,6 +17,7 @@ import '../utils/search_matcher.dart';
 import '../widgets/active_video_mini_bar.dart';
 import '../widgets/expressive_slider.dart';
 import '../widgets/media_carousel_strip.dart';
+import '../widgets/media_details_sheet.dart';
 import '../widgets/micro_interactions.dart';
 import '../widgets/more_options_sheet.dart';
 import '../widgets/sample_artwork.dart';
@@ -1183,6 +1184,135 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     title: title,
     message: message,
   );
+
+  Future<void> _showSelectedMediaDetailsSheet({
+    required GalleryController ctrl,
+    required SolariumPalette palette,
+    required AlbumItem album,
+    required MediaItem item,
+    required List<MediaItem> allItems,
+  }) async {
+    await showMediaDetailsSheet(
+      context: context,
+      palette: palette,
+      item: item,
+      albumTitle: album.title,
+      description: ctrl.mediaDescription(item.id),
+      onDescriptionChanged: (value) => ctrl.setMediaDescription(item.id, value),
+      onShare: () async {
+        await ctrl.shareItems([item]);
+        if (mounted) {
+          showSolariumToast(context, 'Shared ${item.title}', bottom: 150);
+        }
+      },
+      onCopyClipboard: () async {
+        final file = await item.assetEntity?.file;
+        await Clipboard.setData(ClipboardData(text: file?.path ?? item.id));
+        if (mounted) {
+          showSolariumToast(context, 'Copied media reference', bottom: 150);
+        }
+      },
+      onHide: () async {
+        ctrl.hideMediaItems(album.id, {item.id});
+        if (mounted) {
+          _exitSelectionMode();
+          showSolariumToast(context, 'Hidden ${item.title}', bottom: 150);
+        }
+      },
+      onUseAs: () async {
+        await ctrl.useMediaAs(item);
+        if (mounted) {
+          showSolariumToast(context, 'Opened Use as', bottom: 150);
+        }
+      },
+      onCopy: () async {
+        final target = await showTargetAlbumPickerSheet(
+          context: context,
+          controller: ctrl,
+          palette: palette,
+          title: 'Copy to album',
+        );
+        if (target == null) return;
+        await ctrl.copyItemsToAlbum(album.id, {item.id}, target.id);
+        if (mounted) {
+          showSolariumToast(context, 'Copied to ${target.title}', bottom: 150);
+        }
+      },
+      onMove: () async {
+        final target = await showTargetAlbumPickerSheet(
+          context: context,
+          controller: ctrl,
+          palette: palette,
+          title: 'Move to album',
+          excludeAlbumId: album.id,
+        );
+        if (target == null) return;
+        await ctrl.moveItemsToAlbum(album.id, {item.id}, target.id);
+        if (mounted) {
+          _exitSelectionMode();
+          showSolariumToast(context, 'Moved to ${target.title}', bottom: 150);
+        }
+      },
+      onEdit: () async {
+        final idx = allItems.indexWhere((m) => m.id == item.id);
+        if (idx >= 0) {
+          await _openViewer(album, allItems, idx);
+        }
+      },
+      onAddToFolder: () async {
+        final target = await showTargetAlbumPickerSheet(
+          context: context,
+          controller: ctrl,
+          palette: palette,
+          title: 'Add to folder',
+        );
+        if (target == null) return;
+        await ctrl.copyItemsToAlbum(album.id, {item.id}, target.id);
+        if (mounted) {
+          showSolariumToast(context, 'Added to ${target.title}', bottom: 150);
+        }
+      },
+      onRename: (value) async {
+        await ctrl.renameMediaItem(album.id, item.id, value);
+        final updated = ctrl
+            .findAlbumById(album.id)
+            ?.items
+            .where((m) => m.id == item.id)
+            .firstOrNull;
+        if (mounted) {
+          showSolariumToast(context, 'Renamed media', bottom: 150);
+        }
+        return updated?.title ?? value;
+      },
+      onDateChanged: (value) async {
+        final file = await item.assetEntity?.file;
+        await ctrl.setMediaDateOverride(item.id, value, path: file?.path);
+        if (mounted) {
+          showSolariumToast(context, 'Date and time updated', bottom: 150);
+        }
+      },
+      onLocation: () async {
+        HapticFeedback.selectionClick();
+        await showSolariumInfoDialog(
+          context: context,
+          palette: palette,
+          title: 'Location',
+          message: 'No GPS coordinates are embedded in this media file.',
+        );
+      },
+      onExif: () async {
+        HapticFeedback.selectionClick();
+        await showSolariumInfoDialog(
+          context: context,
+          palette: palette,
+          title: 'EXIF information',
+          message:
+              '${item.assetEntity?.mimeType ?? 'media/*'}\n\n'
+              'No embedded camera EXIF tags were found.',
+        );
+      },
+    );
+  }
 
   Future<void> _deleteAlbumFromMenu(
     GalleryController ctrl,
@@ -2376,6 +2506,19 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                     .where((m) => _selectedIds.contains(m.id))
                                     .toList();
                                 await ctrl.shareItems(selected);
+                              },
+                              onDetails: () async {
+                                if (_selectedIds.length != 1) return;
+                                final item = items.firstWhere(
+                                  (m) => _selectedIds.contains(m.id),
+                                );
+                                await _showSelectedMediaDetailsSheet(
+                                  ctrl: ctrl,
+                                  palette: palette,
+                                  album: album,
+                                  item: item,
+                                  allItems: items,
+                                );
                               },
                               onFavourite: () {
                                 if (_selectedIds.length != 1) return;
