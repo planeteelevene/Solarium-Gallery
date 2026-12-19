@@ -1409,7 +1409,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Sort & Filter',
+                      SolariumStrings.tx('Sort & Filter'),
                       style: TextStyle(
                         color: palette.textPrimary,
                         fontSize: 18,
@@ -1418,7 +1418,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      'Media Type',
+                      SolariumStrings.tx('Media Type'),
                       style: TextStyle(
                         color: palette.accentSoftText,
                         fontSize: 13,
@@ -1464,7 +1464,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Orientation',
+                      SolariumStrings.tx('Orientation'),
                       style: TextStyle(
                         color: palette.accentSoftText,
                         fontSize: 13,
@@ -1497,7 +1497,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'File Size',
+                      SolariumStrings.tx('File Size'),
                       style: TextStyle(
                         color: palette.accentSoftText,
                         fontSize: 13,
@@ -1530,7 +1530,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'Sort By',
+                      SolariumStrings.tx('Sort By'),
                       style: TextStyle(
                         color: palette.accentSoftText,
                         fontSize: 13,
@@ -1572,7 +1572,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Group By',
+                      SolariumStrings.tx('Group By'),
                       style: TextStyle(
                         color: palette.accentSoftText,
                         fontSize: 13,
@@ -1606,7 +1606,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Sort Order',
+                      SolariumStrings.tx('Sort Order'),
                       style: TextStyle(
                         color: palette.accentSoftText,
                         fontSize: 13,
@@ -1928,7 +1928,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                   hasScrollBody: false,
                                   child: Center(
                                     child: Text(
-                                      'No media items match this filter',
+                                      SolariumStrings.tx('No media items match this filter'),
                                       style: TextStyle(
                                         color: palette.textSecondary,
                                         fontWeight: FontWeight.w600,
@@ -2642,9 +2642,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (sheetCtx) {
-        final groupColor = palette.isDark
-            ? const Color(0xFF1B1B1E)
-            : palette.elevated;
+        final groupColor = palette.elevated;
         return SafeArea(
           top: false,
           child: Padding(
@@ -2808,9 +2806,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                 width: 108,
                 height: 108,
                 decoration: BoxDecoration(
-                  color: palette.isDark
-                      ? const Color(0xFF26262A)
-                      : palette.elevated,
+                  color: palette.elevated,
                   borderRadius: BorderRadius.circular(30),
                   border: Border.all(
                     color: palette.border.withValues(alpha: 0.5),

@@ -831,13 +831,9 @@ class WrappedSlideView extends StatelessWidget {
                   shape: const StadiumBorder(),
                 ),
                 child: isSharing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
+                    ? const SolariumExpressiveLoader(
+                        size: 18,
+                        color: Colors.white,
                       )
                     : const Text(
                         'Share',

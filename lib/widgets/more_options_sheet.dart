@@ -218,7 +218,7 @@ Future<void> showBackupRestoreSheet({
       context: context,
       builder: (dialogCtx) => AlertDialog(
         title: Text(
-          'Allow file access',
+          SolariumStrings.tx('Allow file access'),
           style: TextStyle(
             color: palette.textPrimary,
             fontWeight: FontWeight.w800,
@@ -239,7 +239,7 @@ Future<void> showBackupRestoreSheet({
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogCtx, true),
-            child: const Text('Open settings'),
+            child: Text(SolariumStrings.tx('Open settings')),
           ),
         ],
       ),
@@ -275,7 +275,7 @@ Future<void> showBackupRestoreSheet({
           } catch (_) {}
           return AlertDialog(
             title: Text(
-              'Choose backup folder',
+              SolariumStrings.tx('Choose backup folder'),
               style: TextStyle(
                 color: palette.textPrimary,
                 fontWeight: FontWeight.w800,
@@ -354,7 +354,7 @@ Future<void> showBackupRestoreSheet({
                   foregroundColor: palette.accentPillText,
                 ),
                 onPressed: () => Navigator.pop(dialogCtx, currentDir),
-                child: const Text('Use folder'),
+                child: Text(SolariumStrings.tx('Use folder')),
               ),
             ],
           );
@@ -369,7 +369,7 @@ Future<void> showBackupRestoreSheet({
       context: context,
       ctrl: controller,
       palette: palette,
-      title: 'Select JSON backup file',
+      title: SolariumStrings.tx('Select JSON backup file'),
       extensions: const ['json'],
     );
     if (path == null || !context.mounted) return;
@@ -561,9 +561,7 @@ Future<void> showMoreOptionsSheet({
       return ListenableBuilder(
         listenable: controller,
         builder: (menuContext, _) {
-          final groupColor = palette.isDark
-              ? const Color(0xFF26262A)
-              : palette.elevated;
+          final groupColor = palette.elevated;
 
           return SafeArea(
             top: false,
@@ -1095,7 +1093,7 @@ Future<AlbumItem?> showTargetAlbumPickerSheet({
                                 vertical: 10,
                               ),
                               child: Text(
-                                '+ New folder',
+                                SolariumStrings.tx('+ New folder'),
                                 style: TextStyle(
                                   color: palette.accentPillText,
                                   fontWeight: FontWeight.w800,
@@ -1187,7 +1185,7 @@ Future<String?> _promptForFolderName(
           borderRadius: BorderRadius.circular(solariumDialogRadius),
         ),
         title: Text(
-          'New folder',
+          SolariumStrings.tx('New folder'),
           style: TextStyle(
             color: colorScheme.onSurface,
             fontWeight: FontWeight.w800,
@@ -1219,7 +1217,7 @@ Future<String?> _promptForFolderName(
               ),
             ),
             onPressed: () => Navigator.pop(dialogContext, textController.text),
-            child: const Text('Create'),
+            child: Text(SolariumStrings.tx('Create')),
           ),
         ],
       );
@@ -1334,9 +1332,7 @@ Future<void> showFolderContextMenu({
             (a) => a.id == album.id,
             orElse: () => album,
           );
-          final surfaceColor = palette.isDark
-              ? const Color(0xFF1B1B1E)
-              : palette.card;
+          final surfaceColor = palette.menuSurface;
 
           final card = Material(
             color: surfaceColor,
@@ -1629,12 +1625,8 @@ Future<void> showMediaViewerOverflowMenu({
       return ListenableBuilder(
         listenable: controller,
         builder: (menuContext, _) {
-          final cardBg = palette.isDark
-              ? const Color(0xFF1B1B1E)
-              : palette.card;
-          final innerBg = palette.isDark
-              ? const Color(0xFF26262A)
-              : palette.elevated;
+          final cardBg = palette.menuSurface;
+          final innerBg = palette.elevated;
           final subtitleParts = <String>[
             if (item.dateLabel.isNotEmpty) item.dateLabel,
             if (item.sizeLabel.isNotEmpty) item.sizeLabel,

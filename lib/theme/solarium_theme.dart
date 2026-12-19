@@ -4,20 +4,20 @@ import '../models/gallery_models.dart';
 
 class SolariumColors {
   static const Color bgPrimary = Color(0xFF000000);
-  static const Color bgSecondary = Color(0xFF111114);
-  static const Color cardSurface = Color(0xFF1E1E24);
-  static const Color surfaceElevated = Color(0xFF26262E);
-  static const Color pillSurface = Color(0xFF16161A);
-  static const Color pillBorder = Color(0xFF303039);
-  static const Color divider = Color(0xFF24242B);
+  static const Color bgSecondary = Color(0xFF101010);
+  static const Color cardSurface = Color(0xFF161616);
+  static const Color surfaceElevated = Color(0xFF242424);
+  static const Color pillSurface = Color(0xFF222222);
+  static const Color pillBorder = Color(0xFF2E2E2E);
+  static const Color divider = Color(0xFF262626);
   static const Color accent = Color(0xFF7B61FF);
   static const Color accentSoft = Color(0xFF6E56CF);
   static const Color accentPillBg = Color(0xFF4F3C8E);
   static const Color accentIconBox = Color(0xFF271F40);
   static const Color accentLavender = Color(0xFFB5A4FF);
   static const Color sectionLabel = Color(0xFFA08DF5);
-  static const Color textPrimary = Color(0xFFF5F3FA);
-  static const Color textSecondary = Color(0xFF9C96AD);
+  static const Color textPrimary = Color(0xFFE4E4E4);
+  static const Color textSecondary = Color(0xFF949494);
   static const Color logoRed = Color(0xFFEA3C38);
 }
 
@@ -95,43 +95,68 @@ class SolariumPalette {
 
     final Color? customGrey = settings.surfaceGreyColor;
     if (isDark) {
+      final tintStrength = isWhiteAccent ? 0.0 : 0.06;
       final bg = settings.amoledPitchBlack
           ? const Color(0xFF000000)
-          : SolariumColors.bgPrimary;
+          : (customGrey != null
+                ? const Color(0xFF000000)
+                : Color.lerp(
+                    const Color(0xFF000000),
+                    accent,
+                    isWhiteAccent ? 0.0 : 0.04,
+                  )!);
       final baseCard =
           customGrey ??
-          (isWhiteAccent
-              ? const Color(0xFF18181B)
-              : SolariumColors.cardSurface);
+          Color.lerp(SolariumColors.cardSurface, accent, tintStrength)!;
       final card = settings.amoledPitchBlack
           ? (customGrey != null
-                ? Color.lerp(const Color(0xFF080809), customGrey, 0.35)!
-                : const Color(0xFF080809))
+                ? Color.lerp(const Color(0xFF141414), customGrey, 0.35)!
+                : Color.lerp(
+                    const Color(0xFF141414),
+                    accent,
+                    isWhiteAccent ? 0.0 : 0.05,
+                  )!)
           : baseCard;
       final elevated = customGrey != null
           ? Color.lerp(card, Colors.white, 0.08)!
           : (settings.amoledPitchBlack
-                ? const Color(0xFF111113)
-                : (isWhiteAccent
-                      ? const Color(0xFF222226)
-                      : SolariumColors.surfaceElevated));
+                ? Color.lerp(
+                    const Color(0xFF222222),
+                    accent,
+                    isWhiteAccent ? 0.0 : 0.07,
+                  )!
+                : Color.lerp(
+                    SolariumColors.surfaceElevated,
+                    accent,
+                    isWhiteAccent ? 0.0 : 0.08,
+                  )!);
       final pill = customGrey != null
-          ? Color.lerp(card, Colors.black, 0.22)!
+          ? Color.lerp(card, Colors.white, 0.06)!
           : (settings.amoledPitchBlack
-                ? const Color(0xFF0F0F11)
-                : (isWhiteAccent
-                      ? const Color(0xFF141416)
-                      : SolariumColors.pillSurface));
+                ? Color.lerp(
+                    const Color(0xFF202020),
+                    accent,
+                    isWhiteAccent ? 0.0 : 0.06,
+                  )!
+                : Color.lerp(
+                    SolariumColors.pillSurface,
+                    accent,
+                    isWhiteAccent ? 0.0 : 0.07,
+                  )!);
       final divider = customGrey != null
           ? Color.lerp(card, Colors.white, 0.10)!
-          : (isWhiteAccent
-                ? const Color(0xFF26262A)
-                : SolariumColors.divider);
+          : Color.lerp(
+              SolariumColors.divider,
+              accent,
+              isWhiteAccent ? 0.0 : 0.08,
+            )!;
       final border = customGrey != null
-          ? Color.lerp(card, Colors.white, 0.16)!
-          : (isWhiteAccent
-                ? const Color(0xFF323237)
-                : SolariumColors.pillBorder);
+          ? Color.lerp(card, Colors.white, 0.14)!
+          : Color.lerp(
+              SolariumColors.pillBorder,
+              accent,
+              isWhiteAccent ? 0.0 : 0.12,
+            )!;
       return SolariumPalette(
         isDark: true,
         background: bg,
@@ -145,37 +170,38 @@ class SolariumPalette {
         accentPillText: pillText,
         accentIconBg: iconBox,
         accentSoftText: softText,
-        textPrimary: isWhiteAccent
-            ? const Color(0xFFFFFFFF)
-            : SolariumColors.textPrimary,
-        textSecondary: isWhiteAccent
-            ? const Color(0xFFA1A1AA)
-            : SolariumColors.textSecondary,
+        textPrimary: SolariumColors.textPrimary,
+        textSecondary: SolariumColors.textSecondary,
         sliderActive: sliderActive,
         sliderInactive: sliderInactive,
       );
     }
 
+    // Light theme keeps the same layered hierarchy: darker outer container,
+    // subtly lighter inner tiles/blocks.
     final baseLightBg = isWhiteAccent
-        ? const Color(0xFFF5F5F7)
-        : const Color(0xFFF6F4FC);
+        ? const Color(0xFFEFEFF2)
+        : const Color(0xFFF0EEF5);
+    final baseLightCard = isWhiteAccent
+        ? const Color(0xFFE2E2E7)
+        : const Color(0xFFE3DFEE);
     final baseLightElevated = isWhiteAccent
-        ? const Color(0xFFECECEF)
-        : const Color(0xFFECE8F6);
+        ? const Color(0xFFF6F6F8)
+        : const Color(0xFFF7F5FB);
     final baseLightPill = isWhiteAccent
-        ? const Color(0xFFEAEAEF)
-        : const Color(0xFFEBE7F5);
+        ? const Color(0xFFF2F2F5)
+        : const Color(0xFFF3F0FA);
     final lightBg = customGrey != null
         ? Color.lerp(baseLightBg, customGrey, 0.14)!
         : baseLightBg;
     final lightCard = customGrey != null
-        ? Color.lerp(const Color(0xFFFFFFFF), customGrey, 0.12)!
-        : const Color(0xFFFFFFFF);
+        ? Color.lerp(baseLightCard, customGrey, 0.16)!
+        : baseLightCard;
     final lightElevated = customGrey != null
-        ? Color.lerp(baseLightElevated, customGrey, 0.22)!
+        ? Color.lerp(baseLightElevated, customGrey, 0.10)!
         : baseLightElevated;
     final lightPill = customGrey != null
-        ? Color.lerp(baseLightPill, customGrey, 0.20)!
+        ? Color.lerp(baseLightPill, customGrey, 0.10)!
         : baseLightPill;
     final effectiveLightAccent = isWhiteAccent
         ? const Color(0xFF141416)
@@ -187,22 +213,18 @@ class SolariumPalette {
       elevated: lightElevated,
       pill: lightPill,
       divider: isWhiteAccent
-          ? const Color(0xFFE0E0E5)
-          : const Color(0xFFE3DDF0),
+          ? const Color(0xFFD2D2D9)
+          : const Color(0xFFD4CEE4),
       border: isWhiteAccent
-          ? const Color(0xFFD1D1D8)
-          : const Color(0xFFD6CEE9),
+          ? const Color(0xFFC8C8D0)
+          : const Color(0xFFCAC2DD),
       accent: effectiveLightAccent,
       accentPill: deepPill,
       accentPillText: pillText,
       accentIconBg: iconBox,
       accentSoftText: softText,
-      textPrimary: isWhiteAccent
-          ? const Color(0xFF111114)
-          : const Color(0xFF14111C),
-      textSecondary: isWhiteAccent
-          ? const Color(0xFF63636B)
-          : const Color(0xFF635D74),
+      textPrimary: const Color(0xFF18181B),
+      textSecondary: const Color(0xFF606068),
       sliderActive: sliderActive,
       sliderInactive: sliderInactive,
     );
@@ -210,7 +232,7 @@ class SolariumPalette {
 }
 
 extension SolariumMenuSurface on SolariumPalette {
-  Color get menuSurface => isDark ? const Color(0xFF1B1B1E) : card;
+  Color get menuSurface => card;
 
   Color get switchActiveTrack {
     final hsl = HSLColor.fromColor(sliderActive);
@@ -316,21 +338,34 @@ class SolariumTheme {
           );
 
     final menuColor = palette.menuSurface;
-    final menuScheme = palette.isDark
-        ? scheme.copyWith(surfaceContainerHigh: menuColor)
-        : scheme;
+    final menuScheme = scheme.copyWith(
+      surfaceContainerLow: palette.card,
+      surfaceContainer: palette.elevated,
+      surfaceContainerHigh: menuColor,
+      surfaceContainerHighest: palette.elevated,
+    );
 
     return base.copyWith(
       popupMenuTheme: PopupMenuThemeData(
         color: menuColor,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: palette.border, width: 0.7),
+        ),
       ),
       scaffoldBackgroundColor: palette.background,
       canvasColor: palette.background,
       cardColor: palette.card,
       colorScheme: menuScheme,
-      cardTheme: CardThemeData(surfaceTintColor: Colors.transparent),
+      cardTheme: CardThemeData(
+        color: palette.card,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: palette.border, width: 0.7),
+        ),
+      ),
       appBarTheme: const AppBarTheme(surfaceTintColor: Colors.transparent),
       textTheme: appTextTheme,
       primaryTextTheme: appTextTheme,
@@ -350,13 +385,17 @@ class SolariumTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: menuColor,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: palette.border, width: 0.8),
+        ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: menuColor,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          side: BorderSide(color: palette.border, width: 0.6),
         ),
       ),
       listTileTheme: ListTileThemeData(

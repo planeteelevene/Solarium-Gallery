@@ -10,6 +10,7 @@ import 'package:video_player/video_player.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
 import 'file_browser_dialog.dart';
+import 'sample_artwork.dart';
 
 class SubtitleSettings extends ChangeNotifier {
   SubtitleSettings._();
@@ -292,9 +293,15 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
               onTap: () => _select(null),
             ),
             if (_searching)
-              const Padding(
-                padding: EdgeInsets.all(12),
-                child: Center(child: CircularProgressIndicator()),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Center(
+                  child: SolariumExpressiveLoader(
+                    size: 34,
+                    contained: true,
+                    color: widget.palette.accentSoftText,
+                  ),
+                ),
               ),
             for (final path in _found ?? const <String>[])
               ListTile(

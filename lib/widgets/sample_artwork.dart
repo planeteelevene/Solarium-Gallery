@@ -758,19 +758,80 @@ class _MediaArtPainter extends CustomPainter {
       oldDelegate.variant != variant || oldDelegate.palette != palette;
 }
 
+/// The polygon shapes available to [SolariumExpressiveLoader].
+enum SolariumLoaderShape {
+  softBurst,
+  roundedTriangle,
+  cookie9Sided,
+  roundedPentagon,
+  pill,
+  cookie4Sided,
+  softCircle,
+}
+
+/// Single place to configure the Material 3 Expressive loading indicator:
+/// shape order, rounding, fill/outline mode, timing, and theme colour mapping.
+class SolariumLoaderConfig {
+  const SolariumLoaderConfig({
+    this.shapes = defaultShapes,
+    this.beatDuration = const Duration(milliseconds: 650),
+    this.morphFraction = 0.62,
+    this.filled = true,
+    this.strokeWidth = 3.0,
+    this.cornerRounding = 1.0,
+    this.containerScale = 1.45,
+    this.rotationTurnsPerCycle = 1.0,
+  });
+
+  /// Exact 7-shape transition sequence (swap or reorder here without touching the painter).
+  static const List<SolariumLoaderShape> defaultShapes = <SolariumLoaderShape>[
+    SolariumLoaderShape.softBurst,
+    SolariumLoaderShape.roundedTriangle,
+    SolariumLoaderShape.cookie9Sided,
+    SolariumLoaderShape.roundedPentagon,
+    SolariumLoaderShape.pill,
+    SolariumLoaderShape.cookie4Sided,
+    SolariumLoaderShape.softCircle,
+  ];
+
+  final List<SolariumLoaderShape> shapes;
+  final Duration beatDuration;
+
+  /// Portion of each beat spent morphing (spring curve); the remainder holds.
+  final double morphFraction;
+
+  /// Filled solid silhouette when `true`; outlined stroke when `false`.
+  final bool filled;
+  final double strokeWidth;
+
+  /// 0.0 = sharper corners, 1.0 = default soft rounding.
+  final double cornerRounding;
+
+  /// Circular container diameter relative to the indicator size.
+  final double containerScale;
+
+  /// Total continuous rotation turns per full shape cycle.
+  final double rotationTurnsPerCycle;
+}
+
 class SolariumExpressiveLoader extends StatefulWidget {
   const SolariumExpressiveLoader({
     super.key,
-    this.color = Colors.white,
+    this.color,
     this.size = 48,
     this.contained = false,
     this.containerColor,
+    this.config = const SolariumLoaderConfig(),
   });
 
-  final Color color;
+  /// Defaults to `Theme.of(context).colorScheme.primary` when omitted.
+  final Color? color;
   final double size;
   final bool contained;
+
+  /// Defaults to `Theme.of(context).colorScheme.secondaryContainer` when omitted.
   final Color? containerColor;
+  final SolariumLoaderConfig config;
 
   @override
   State<SolariumExpressiveLoader> createState() =>
@@ -779,11 +840,13 @@ class SolariumExpressiveLoader extends StatefulWidget {
 
 class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
     with SingleTickerProviderStateMixin {
-  // 7 morph beats matching Android M3 Expressive IndeterminateIndicatorPolygons (650ms per beat)
-  static const int _shapeCount = 7;
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 650 * _shapeCount),
+    duration: Duration(
+      milliseconds:
+          widget.config.beatDuration.inMilliseconds *
+          widget.config.shapes.length.clamp(1, 32),
+    ),
   )..repeat();
 
   @override
@@ -794,6 +857,8 @@ class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final indicatorColor = widget.color ?? scheme.primary;
     final indicator = SizedBox(
       width: widget.size,
       height: widget.size,
@@ -802,7 +867,8 @@ class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
         builder: (_, _) => CustomPaint(
           painter: _M3ExpressiveLoadingPainter(
             progress: _controller.value,
-            color: widget.color,
+            color: indicatorColor,
+            config: widget.config,
           ),
         ),
       ),
@@ -810,12 +876,10 @@ class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
 
     if (!widget.contained) return indicator;
     return Container(
-      width: widget.size * 1.45,
-      height: widget.size * 1.45,
+      width: widget.size * widget.config.containerScale,
+      height: widget.size * widget.config.containerScale,
       decoration: BoxDecoration(
-        color:
-            widget.containerColor ??
-            Theme.of(context).colorScheme.secondaryContainer,
+        color: widget.containerColor ?? scheme.secondaryContainer,
         shape: BoxShape.circle,
       ),
       alignment: Alignment.center,
@@ -828,67 +892,83 @@ class _M3ExpressiveLoadingPainter extends CustomPainter {
   const _M3ExpressiveLoadingPainter({
     required this.progress,
     required this.color,
+    required this.config,
   });
 
   final double progress;
   final Color color;
+  final SolariumLoaderConfig config;
 
-  static const int _shapeCount = 7;
   static const int _samples = 180;
 
-  // Evaluates radial distance r(theta) for each of the 7 Material 3 Expressive shapes:
-  // 0: SoftBurst (10-point soft star), 1: Cookie9Sided, 2: Rounded Pentagon,
-  // 3: Pill (capsule), 4: Sunny (8-ray scalloped), 5: Cookie4Sided (clover), 6: Oval/Circle
-  static double _shapeRadius(int shapeIndex, double theta, double base) {
-    switch (shapeIndex % _shapeCount) {
-      case 0: // SoftBurst
-        return base * (0.90 + 0.14 * math.cos(10 * theta));
-      case 1: // Cookie9Sided
-        return base * (0.93 + 0.10 * math.cos(9 * theta));
-      case 2: // Rounded Pentagon
+  static double _shapeRadius(
+    SolariumLoaderShape shape,
+    double theta,
+    double base,
+    double rounding,
+  ) {
+    final rFactor = rounding.clamp(0.0, 1.5);
+    switch (shape) {
+      case SolariumLoaderShape.softBurst:
+        return base * (0.90 + (0.14 * rFactor) * math.cos(10 * theta));
+      case SolariumLoaderShape.roundedTriangle:
+        final sector = (theta % (2 * math.pi / 3)) - (math.pi / 3);
+        final sharpness = 0.78 + (1.0 - rFactor.clamp(0.0, 1.0)) * 0.18;
+        final tri = 0.72 / math.cos(sector * sharpness);
+        return base * tri;
+      case SolariumLoaderShape.cookie9Sided:
+        return base * (0.93 + (0.10 * rFactor) * math.cos(9 * theta));
+      case SolariumLoaderShape.roundedPentagon:
         final sector = (theta % (2 * math.pi / 5)) - (math.pi / 5);
-        final poly = 0.84 / math.cos(sector * 0.72);
+        final sharpness = 0.72 + (1.0 - rFactor.clamp(0.0, 1.0)) * 0.22;
+        final poly = 0.84 / math.cos(sector * sharpness);
         return base * poly;
-      case 3: // Pill
+      case SolariumLoaderShape.pill:
         final c = math.cos(theta);
         final s = math.sin(theta);
         final rx = base * 1.12;
         final ry = base * 0.68;
         return (rx * ry) / math.sqrt(ry * ry * c * c + rx * rx * s * s);
-      case 4: // Sunny
-        return base * (0.91 + 0.13 * math.cos(8 * theta));
-      case 5: // Cookie4Sided
-        return base * (0.92 + 0.15 * math.cos(4 * theta));
-      case 6: // Soft Circle / Oval
-      default:
+      case SolariumLoaderShape.cookie4Sided:
+        return base * (0.92 + (0.15 * rFactor) * math.cos(4 * theta));
+      case SolariumLoaderShape.softCircle:
         return base * (0.96 + 0.04 * math.cos(2 * theta));
     }
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final scaled = progress * _shapeCount;
-    final step = scaled.floor() % _shapeCount;
+    final shapes = config.shapes.isEmpty
+        ? SolariumLoaderConfig.defaultShapes
+        : config.shapes;
+    final count = shapes.length;
+    final scaled = progress * count;
+    final step = scaled.floor() % count;
     final localT = scaled - scaled.floor();
 
-    // Spring-damped morph during the first 62% of each beat, followed by a brief settle hold
-    final morphRaw = (localT / 0.62).clamp(0.0, 1.0);
+    // Spring-damped morph during morphFraction of each beat, then settle hold
+    final morphRaw = (localT / config.morphFraction.clamp(0.1, 1.0)).clamp(
+      0.0,
+      1.0,
+    );
     final morph = Curves.easeOutBack.transform(morphRaw);
     final rotTween = Curves.easeOutCubic.transform(morphRaw);
 
-    // Continuous slow drift + 51.4 deg (2*pi/7) rotation impulse per morph beat
+    // Continuous drift + equal angular impulse per morph beat
     final baseAngle =
-        (progress * 2 * math.pi) +
-        ((step + rotTween) * (2 * math.pi / _shapeCount));
+        (progress * 2 * math.pi * config.rotationTurnsPerCycle) +
+        ((step + rotTween) * (2 * math.pi / count));
 
     final center = Offset(size.width / 2, size.height / 2);
     final baseRadius = size.width * 0.37;
     final path = Path();
 
+    final shapeA = shapes[step];
+    final shapeB = shapes[(step + 1) % count];
     for (int i = 0; i <= _samples; i++) {
       final theta = (i / _samples) * 2 * math.pi;
-      final rA = _shapeRadius(step, theta, baseRadius);
-      final rB = _shapeRadius(step + 1, theta, baseRadius);
+      final rA = _shapeRadius(shapeA, theta, baseRadius, config.cornerRounding);
+      final rB = _shapeRadius(shapeB, theta, baseRadius, config.cornerRounding);
       final r = rA + (rB - rA) * morph;
       final worldAngle = theta + baseAngle;
       final x = center.dx + r * math.cos(worldAngle);
@@ -901,16 +981,23 @@ class _M3ExpressiveLoadingPainter extends CustomPainter {
     }
     path.close();
 
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..style = PaintingStyle.fill
-        ..isAntiAlias = true,
-    );
+    final paint = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    if (config.filled) {
+      paint.style = PaintingStyle.fill;
+    } else {
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = config.strokeWidth
+        ..strokeJoin = StrokeJoin.round;
+    }
+    canvas.drawPath(path, paint);
   }
 
   @override
   bool shouldRepaint(covariant _M3ExpressiveLoadingPainter oldDelegate) =>
-      oldDelegate.progress != progress || oldDelegate.color != color;
+      oldDelegate.progress != progress ||
+      oldDelegate.color != color ||
+      oldDelegate.config != config;
 }

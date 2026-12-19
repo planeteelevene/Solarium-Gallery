@@ -1903,6 +1903,33 @@ class GalleryController extends ChangeNotifier {
     super.notifyListeners();
   }
 
+  static bool _looksLikeScreenshotText(String? raw) {
+    if (raw == null || raw.isEmpty) return false;
+    final lower = raw.toLowerCase();
+    return lower.contains('screenshot') ||
+        lower.contains('screen shot') ||
+        lower.contains('screen_shot') ||
+        lower.contains('screen-shot') ||
+        lower.contains('screencap');
+  }
+
+  static bool _isScreenshotItem(
+    MediaItem item,
+    AlbumItem album,
+    List<String> contextTitles,
+  ) {
+    if (_looksLikeScreenshotText(album.title) ||
+        _looksLikeScreenshotText(album.relativePath) ||
+        _looksLikeScreenshotText(item.assetEntity?.relativePath)) {
+      return true;
+    }
+    for (final title in contextTitles) {
+      if (_looksLikeScreenshotText(title)) return true;
+    }
+    return _looksLikeScreenshotText(item.title) ||
+        _looksLikeScreenshotText(item.assetEntity?.title);
+  }
+
   // Cached between notifications so keyboard/inset rebuilds don't re-scan the library.
   UniversalSearchResults performUniversalSearch() =>
       _searchCache ??= _computeUniversalSearch();
@@ -1969,8 +1996,13 @@ class GalleryController extends ChangeNotifier {
             UniversalSearchType.all => true,
             UniversalSearchType.folders => false,
             UniversalSearchType.images => !item.isVideo && !item.isGif,
-            UniversalSearchType.gifs => item.isGif,
             UniversalSearchType.videos => item.isVideo,
+            UniversalSearchType.gifs => item.isGif,
+            UniversalSearchType.screenshots => _isScreenshotItem(
+              item,
+              album,
+              entry.contextTitles,
+            ),
           };
           if (!matchesType) continue;
           if (!hasQuery ||

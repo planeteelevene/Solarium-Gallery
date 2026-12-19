@@ -537,6 +537,64 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     message: message,
   );
 
+  Future<bool> _authenticateForVaultLock(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    final pin = ctrl.settings.vaultPin;
+    if (!ctrl.settings.vaultProtectionEnabled || pin == null || pin.isEmpty) {
+      return true;
+    }
+    try {
+      final bioOk = await const MethodChannel(
+        'solarium/device_storage',
+      ).invokeMethod<bool>('authenticateBiometric');
+      if (bioOk == true) return true;
+    } catch (_) {
+      // Biometric channel not available or declined; fall back to Vault PIN.
+    }
+    if (!mounted) return false;
+    final pinController = TextEditingController();
+    final matched = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(
+          SolariumStrings.tx('Unlock Vault'),
+          style: TextStyle(
+            color: palette.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: TextField(
+          controller: pinController,
+          autofocus: true,
+          obscureText: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            hintText: SolariumStrings.tx('Enter Vault PIN'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(
+              SolariumStrings.tx('Cancel'),
+              style: TextStyle(color: palette.textSecondary),
+            ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogCtx, pinController.text == pin),
+            child: Text(SolariumStrings.tx('Unlock')),
+          ),
+        ],
+      ),
+    );
+    if (matched != true && mounted) {
+      _showAlbumToast('Incorrect Vault PIN');
+    }
+    return matched == true;
+  }
+
   Future<void> _deleteSelectedAlbums() async {
     if (_selectedAlbumIds.isEmpty) return;
     final selected = widget.controller.visibleAlbums
@@ -933,7 +991,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                     ),
                   ),
                   onPressed: () => Navigator.pop(context, true),
-                  child: const Text('Create'),
+                  child: Text(SolariumStrings.tx('Create')),
                 ),
               ],
             );
@@ -1029,7 +1087,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                     );
                     Navigator.pop(dialogContext);
                   },
-                  child: const Text('Create group'),
+                  child: Text(SolariumStrings.tx('Create group')),
                 ),
               ],
             ),
@@ -1781,6 +1839,30 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                               'Excluded selected album${_selectedAlbumIds.length == 1 ? '' : 's'}',
                               (album) => ctrl.excludeAlbum(album.id),
                             ),
+                            onLock: () async {
+                              final selected = _selectedAlbums();
+                              if (selected.isEmpty) return;
+                              final ok = await _authenticateForVaultLock(
+                                ctrl,
+                                palette,
+                              );
+                              if (!ok || !mounted) return;
+                              var totalLocked = 0;
+                              for (final album in selected) {
+                                final ids = album.items
+                                    .map((m) => m.id)
+                                    .toSet();
+                                if (ids.isEmpty) continue;
+                                ctrl.moveItemsToVault(album.id, ids);
+                                totalLocked += ids.length;
+                              }
+                              _clearAlbumSelection();
+                              _showAlbumToast(
+                                totalLocked > 0
+                                    ? 'Locked $totalLocked item${totalLocked == 1 ? '' : 's'} in Vault'
+                                    : 'No loaded items to lock in Vault',
+                              );
+                            },
                             onDelete: _deleteSelectedAlbums,
                           ),
                           const SizedBox(height: 8),
@@ -2510,12 +2592,22 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                           scrollDirection: Axis.horizontal,
                           child: Row(
                             children: [
-                              for (final entry in const [
-                                (UniversalSearchType.all, 'All'),
-                                (UniversalSearchType.folders, 'Folders'),
-                                (UniversalSearchType.images, 'Images'),
-                                (UniversalSearchType.gifs, 'GIFs'),
-                                (UniversalSearchType.videos, 'Videos'),
+                              for (final entry in [
+                                (
+                                  UniversalSearchType.all,
+                                  SolariumStrings.tr('all'),
+                                ),
+                                (UniversalSearchType.folders, SolariumStrings.tx('Folders')),
+                                (UniversalSearchType.images, SolariumStrings.tx('Images')),
+                                (
+                                  UniversalSearchType.videos,
+                                  SolariumStrings.tr('videos'),
+                                ),
+                                (UniversalSearchType.gifs, SolariumStrings.tx('GIFs')),
+                                (
+                                  UniversalSearchType.screenshots,
+                                  SolariumStrings.tr('screenshots'),
+                                ),
                               ]) ...[
                                 _FilterPill(
                                   label: entry.$2,
@@ -2618,7 +2710,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       child: Padding(
                         padding: const EdgeInsets.only(bottom: 90),
                         child: Text(
-                          'No matching folders or media found',
+                          SolariumStrings.tx('No matching folders or media found'),
                           style: TextStyle(
                             color: palette.textSecondary,
                             fontWeight: FontWeight.w600,
@@ -2749,7 +2841,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             ),
                             const SizedBox(height: 14),
                             Text(
-                              'Media access required',
+                              SolariumStrings.tx('Media access required'),
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: palette.textPrimary,
@@ -2785,9 +2877,9 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                   onPressed: () => ctrl.loadDeviceMedia(
                                     forcePermissionPrompt: true,
                                   ),
-                                  child: const Text(
-                                    'Grant access',
-                                    style: TextStyle(
+                                  child: Text(
+                                    SolariumStrings.tx('Grant access'),
+                                    style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
@@ -3354,7 +3446,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
             child: favs.isEmpty
                 ? Center(
                     child: Text(
-                      'No favourite media yet',
+                      SolariumStrings.tx('No favourite media yet'),
                       style: TextStyle(
                         color: palette.textSecondary,
                         fontWeight: FontWeight.w600,
@@ -3687,7 +3779,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
             child: vault.isEmpty
                 ? Center(
                     child: Text(
-                      'Vault is empty',
+                      SolariumStrings.tx('Vault is empty'),
                       style: TextStyle(
                         color: palette.textSecondary,
                         fontWeight: FontWeight.w600,
@@ -4354,7 +4446,7 @@ class _NestedAlbumScreenState extends State<_NestedAlbumScreen> {
                         child: children.isEmpty
                             ? Center(
                                 child: Text(
-                                  'No nested albums',
+                                  SolariumStrings.tx('No nested albums'),
                                   style: TextStyle(
                                     color: palette.textSecondary,
                                   ),

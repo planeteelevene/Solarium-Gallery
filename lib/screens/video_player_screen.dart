@@ -1209,7 +1209,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                                 left: 12,
                                 right: 12,
                                 bottom:
-                                    MediaQuery.paddingOf(context).bottom + 48,
+                                    MediaQuery.orientationOf(context) ==
+                                        Orientation.landscape
+                                    ? 8
+                                    : 16,
                                 child: _buildControls(palette),
                               ),
                             ],
@@ -1239,7 +1242,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                                       left: left,
                                       bottom:
                                           MediaQuery.paddingOf(context).bottom +
-                                          188,
+                                          (MediaQuery.orientationOf(context) ==
+                                                  Orientation.landscape
+                                              ? 148
+                                              : 156),
                                     ),
                                     child: Container(
                                       width: 160,
@@ -1318,17 +1324,22 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                     ),
                   ),
                   if (_locked)
-                    Positioned.fill(
-                      child: Center(
-                        child: _VideoCircleButton(
-                          icon: Icons.lock_open_rounded,
-                          onTap: () {
-                            setState(() {
-                              _locked = false;
-                              _showControls.value = true;
-                            });
-                          },
-                        ),
+                    Positioned(
+                      right: MediaQuery.paddingOf(context).right + 12,
+                      bottom:
+                          MediaQuery.paddingOf(context).bottom +
+                          (MediaQuery.orientationOf(context) ==
+                                  Orientation.landscape
+                              ? 8
+                              : 16),
+                      child: _VideoCircleButton(
+                        icon: Icons.lock_open_rounded,
+                        onTap: () {
+                          setState(() {
+                            _locked = false;
+                            _showControls.value = true;
+                          });
+                        },
                       ),
                     ),
                   Positioned.fill(

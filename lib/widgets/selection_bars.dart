@@ -299,7 +299,7 @@ class AlbumSelectionActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final barColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
+    final barColor = palette.menuSurface;
 
     return _ExpressiveActionWrap(
       children: _segmentActionItems([
@@ -378,7 +378,7 @@ class AlbumGroupSelectionActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final barColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
+    final barColor = palette.menuSurface;
     return _ExpressiveActionWrap(
       children: [
         _BarActionItem(
@@ -414,6 +414,7 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
     required this.onUnpin,
     required this.onHide,
     required this.onExclude,
+    this.onLock,
     required this.onDelete,
   });
 
@@ -428,11 +429,12 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
   final VoidCallback onUnpin;
   final VoidCallback onHide;
   final VoidCallback onExclude;
+  final VoidCallback? onLock;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
-    final barColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
+    final barColor = palette.menuSurface;
     final actionColor = enabled ? palette.textPrimary : palette.textSecondary;
     final actions = <_BarActionItem>[
       if (showCover)
@@ -489,6 +491,14 @@ class AlbumMultiSelectActionBar extends StatelessWidget {
         color: actionColor,
         onTap: enabled ? onExclude : null,
       ),
+      if (onLock != null)
+        _BarActionItem(
+          backgroundColor: barColor,
+          icon: Icons.lock_outline_rounded,
+          label: 'Lock',
+          color: actionColor,
+          onTap: enabled ? onLock : null,
+        ),
       _BarActionItem(
         backgroundColor: const Color(0xFF4A2027),
         icon: Icons.delete_outline_rounded,
@@ -601,7 +611,7 @@ class TrashSelectionActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final pillColor = palette.isDark ? const Color(0xFF1B1B1E) : palette.card;
+    final pillColor = palette.menuSurface;
 
     return _ExpressiveActionWrap(
       children: [

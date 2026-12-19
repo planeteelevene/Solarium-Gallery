@@ -9,6 +9,7 @@ import 'package:photo_manager/photo_manager.dart';
 
 import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
+import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
 
 enum _EditorCategory {
@@ -883,13 +884,9 @@ class _CropEditorScreenState extends State<CropEditorScreen> {
                           vertical: 11,
                         ),
                         child: _saving
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.black,
-                                ),
+                            ? const SolariumExpressiveLoader(
+                                size: 18,
+                                color: Colors.black,
                               )
                             : Text(
                                 'Save Copy',
@@ -981,7 +978,11 @@ class _CropEditorScreenState extends State<CropEditorScreen> {
             Expanded(
               child: _loading
                   ? const Center(
-                      child: CircularProgressIndicator(color: Colors.white),
+                      child: SolariumExpressiveLoader(
+                        color: Colors.white,
+                        size: 48,
+                        contained: true,
+                      ),
                     )
                   : _decodedImage == null
                   ? const Center(

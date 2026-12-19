@@ -14,6 +14,7 @@ import '../widgets/more_options_sheet.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/solarium_logo.dart';
 import '../widgets/slideshow_setup_sheet.dart';
+import 'appearance_screen.dart';
 import 'privacy_management_screen.dart';
 import 'solarium_wrapped_screen.dart';
 
@@ -104,14 +105,14 @@ class _SettingsScreenState extends State<SettingsScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
+            child: Text(SolariumStrings.tx('Cancel')),
           ),
           FilledButton(
             onPressed: () {
               HapticFeedback.selectionClick();
               Navigator.pop(dialogContext, pinController.text);
             },
-            child: const Text('Save'),
+            child: Text(SolariumStrings.tx('Save')),
           ),
         ],
       ),
@@ -133,7 +134,7 @@ class _SettingsScreenState extends State<SettingsScreen>
       final entered = await showDialog<String>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Unlock Vault'),
+          title: Text(SolariumStrings.tx('Unlock Vault')),
           content: TextField(
             controller: pinController,
             autofocus: true,
@@ -144,14 +145,14 @@ class _SettingsScreenState extends State<SettingsScreen>
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel'),
+              child: Text(SolariumStrings.tx('Cancel')),
             ),
             FilledButton(
               onPressed: () {
                 HapticFeedback.selectionClick();
                 Navigator.pop(dialogContext, pinController.text);
               },
-              child: const Text('Unlock'),
+              child: Text(SolariumStrings.tx('Unlock')),
             ),
           ],
         ),
@@ -196,6 +197,364 @@ class _SettingsScreenState extends State<SettingsScreen>
         controller: ctrl,
         palette: palette,
         swatches: swatches,
+      ),
+    );
+  }
+
+  Future<void> _showVaultSettingsSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.menuSurface,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final settings = ctrl.settings;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    SolariumStrings.tr('vault'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: palette.elevated,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: palette.border.withValues(alpha: 0.7),
+                        width: 0.8,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.shield_rounded,
+                          title: 'Vault protection',
+                          subtitle: settings.vaultProtectionEnabled
+                              ? 'PIN protection is enabled for vaulted media'
+                              : 'Require PIN protection before opening Vault',
+                          value: settings.vaultProtectionEnabled,
+                          onChanged: ctrl.setVaultProtection,
+                        ),
+                        Divider(height: 1, color: palette.divider),
+                        _ActionPillSettingsRow(
+                          palette: palette,
+                          icon: Icons.password_rounded,
+                          title: settings.vaultPin == null
+                              ? 'Set Vault PIN'
+                              : 'Change Vault PIN',
+                          subtitle: settings.vaultPin == null
+                              ? 'Add a PIN for protected Vault access'
+                              : 'Update the PIN used to unlock Vault',
+                          buttonLabel: settings.vaultPin == null
+                              ? 'Set'
+                              : 'Change',
+                          onPressed: () => _setVaultPin(ctrl, palette),
+                        ),
+                        Divider(height: 1, color: palette.divider),
+                        _ChevronSettingsRow(
+                          palette: palette,
+                          icon: Icons.lock_open_rounded,
+                          title: 'Open Vault',
+                          subtitle: ctrl.vaultItems.isEmpty
+                              ? 'Empty'
+                              : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted',
+                          onTap: () {
+                            Navigator.pop(sheetCtx);
+                            _openVault(ctrl, palette);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showTrashSettingsSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.menuSurface,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final settings = ctrl.settings;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    SolariumStrings.tr('trash'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: palette.elevated,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: palette.border.withValues(alpha: 0.7),
+                        width: 0.8,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.delete_sweep_outlined,
+                          title: 'Delete instantly',
+                          subtitle: settings.deleteInstantly
+                              ? 'Delete items and folders immediately without asking'
+                              : 'Ask for confirmation before deleting',
+                          value: settings.deleteInstantly,
+                          onChanged: ctrl.setDeleteInstantly,
+                        ),
+                        Divider(height: 1, color: palette.divider),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  _SettingsIconBox(
+                                    icon: Icons.auto_delete_outlined,
+                                    palette: palette,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Text(
+                                      SolariumStrings.tx(
+                                        'Auto-Delete Trash After',
+                                      ),
+                                      style: TextStyle(
+                                        color: palette.textPrimary,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              SolariumSegmentedControl<TrashAutoDeleteOption>(
+                                options: const [
+                                  SolariumSegmentedOption(
+                                    value: TrashAutoDeleteOption.days7,
+                                    label: '7d',
+                                  ),
+                                  SolariumSegmentedOption(
+                                    value: TrashAutoDeleteOption.days15,
+                                    label: '15d',
+                                  ),
+                                  SolariumSegmentedOption(
+                                    value: TrashAutoDeleteOption.days30,
+                                    label: '30d',
+                                  ),
+                                  SolariumSegmentedOption(
+                                    value: TrashAutoDeleteOption.off,
+                                    label: 'Off',
+                                  ),
+                                ],
+                                selected: settings.trashAutoDelete,
+                                palette: palette,
+                                onSelected: ctrl.setTrashAutoDelete,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showFontsSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.menuSurface,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final settings = ctrl.settings;
+          final options = <String>[
+            'System Default',
+            ...ctrl.importedFonts.map((font) => 'Custom: ${font['name']}'),
+          ];
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    SolariumStrings.tx('Fonts'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: palette.elevated,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: palette.border.withValues(alpha: 0.7),
+                        width: 0.8,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < options.length; i++) ...[
+                          ListTile(
+                            leading: Icon(
+                              Icons.font_download_outlined,
+                              color: palette.accentSoftText,
+                            ),
+                            title: Text(
+                              options[i],
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            trailing: settings.appFont == options[i]
+                                ? Icon(
+                                    Icons.check_rounded,
+                                    color: palette.accentSoftText,
+                                  )
+                                : null,
+                            onTap: () {
+                              ctrl.setAppFont(options[i]);
+                              Navigator.pop(sheetCtx);
+                            },
+                          ),
+                          if (i < options.length - 1)
+                            Divider(height: 1, color: palette.divider),
+                        ],
+                        Divider(height: 1, color: palette.divider),
+                        ListTile(
+                          leading: Icon(
+                            Icons.file_upload_outlined,
+                            color: palette.accentSoftText,
+                          ),
+                          title: Text(
+                            SolariumStrings.tx('Upload custom font'),
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(
+                            settings.customFontName == null
+                                ? 'Choose a .ttf or .otf file for the whole app'
+                                : 'Active: ${settings.customFontName}',
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onTap: () async {
+                            final loaded = await ctrl.pickAndApplyCustomFont();
+                            if (!mounted) return;
+                            _showSnack(
+                              loaded
+                                  ? 'Custom font applied across the app'
+                                  : 'No valid font was selected',
+                            );
+                          },
+                        ),
+                        if (settings.customFontName != null) ...[
+                          Divider(height: 1, color: palette.divider),
+                          ListTile(
+                            leading: Icon(
+                              Icons.refresh_rounded,
+                              color: palette.accentSoftText,
+                            ),
+                            title: Text(
+                              SolariumStrings.tx('Reset typography'),
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            subtitle: Text(
+                              SolariumStrings.tx(
+                                'Return every screen to the system font',
+                              ),
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            onTap: () {
+                              ctrl.resetToSystemFont();
+                              Navigator.pop(sheetCtx);
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -396,7 +755,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Shade (Dark to Light)',
+                  SolariumStrings.tx('Shade (Dark to Light)'),
                   style: TextStyle(
                     color: palette.textSecondary,
                     fontSize: 12,
@@ -466,7 +825,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'Undertone (Cool · Neutral · Warm)',
+                  SolariumStrings.tx('Undertone (Cool · Neutral · Warm)'),
                   style: TextStyle(
                     color: palette.textSecondary,
                     fontSize: 12,
@@ -765,7 +1124,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                   foregroundColor: palette.accentPillText,
                 ),
                 onPressed: () => Navigator.pop(dialogCtx, currentDir),
-                child: const Text('Use folder'),
+                child: Text(SolariumStrings.tx('Use folder')),
               ),
             ],
           );
@@ -809,7 +1168,7 @@ class _SettingsScreenState extends State<SettingsScreen>
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogCtx, true),
-            child: const Text('Open settings'),
+            child: Text(SolariumStrings.tx('Open settings')),
           ),
         ],
       ),
@@ -1125,155 +1484,51 @@ class _SettingsScreenState extends State<SettingsScreen>
 
         final appearanceRows = <Widget>[
           if (_matchesQuery('Appearance & Grid', [
+            'Appearance',
+            'Wallpaper colours',
+            'Colour Theme & Accent',
+            'Grey surface colour',
+            'AMOLED Pitch Black',
             'App Theme',
-            'System',
-            'Light',
-            'Dark',
             'theme',
+            'palette',
+            'accent',
+            'colour',
+            'color',
+            'grey',
+            'gray',
           ]))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _SettingsIconBox(
-                        icon: Icons.palette_outlined,
-                        palette: palette,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          'App Theme',
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
+            _ChevronSettingsRow(
+              palette: palette,
+              icon: Icons.style_outlined,
+              title: 'Appearance',
+              subtitle: 'Theme, palettes, accent & grey colour',
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AppearanceScreen(
+                    controller: ctrl,
+                    onOpenAccentPicker: (c, p) => _showAccentPicker(c, p),
+                    onOpenGreyPicker: (c, p) => _showGreyColorPicker(c, p),
                   ),
-                  const SizedBox(height: 16),
-                  SolariumSegmentedControl<AppThemeOption>(
-                    options: [
-                      SolariumSegmentedOption(
-                        value: AppThemeOption.system,
-                        label: SolariumStrings.tr('system'),
-                      ),
-                      SolariumSegmentedOption(
-                        value: AppThemeOption.light,
-                        label: SolariumStrings.tr('light'),
-                      ),
-                      SolariumSegmentedOption(
-                        value: AppThemeOption.dark,
-                        label: SolariumStrings.tr('dark'),
-                      ),
-                    ],
-                    selected: settings.themeOption,
-                    palette: palette,
-                    onSelected: ctrl.setThemeOption,
-                  ),
-                ],
+                ),
               ),
             ),
           if (_matchesQuery('Appearance & Grid', [
-            'Colour Theme & Accent',
-            'accent',
-            'color',
-            'colour',
-          ]))
-            _ChevronSettingsRow(
-              palette: palette,
-              icon: Icons.palette_outlined,
-              title: SolariumStrings.tr('colour_theme_accent'),
-              subtitle: _hexForColor(settings.accentColor),
-              onTap: () => _showAccentPicker(ctrl, palette),
-            ),
-          if (_matchesQuery('Appearance & Grid', [
-            'AMOLED Pitch Black',
-            'Use true #000000 backgrounds',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.contrast_rounded,
-              title: SolariumStrings.tr('amoled_pitch_black'),
-              subtitle: 'Use true #000000 backgrounds in dark mode',
-              value: settings.amoledPitchBlack,
-              onChanged: ctrl.setAmoledPitchBlack,
-            ),
-          if (_matchesQuery('Appearance & Grid', [
-            'Grey surface colour',
-            'grey',
-            'gray',
-            'surface',
-            'background',
-          ]))
-            _ChevronSettingsRow(
-              palette: palette,
-              icon: Icons.palette_outlined,
-              title: SolariumStrings.tr('grey_colour'),
-              subtitle: settings.surfaceGreyColor == null
-                  ? 'Default · Classic slate grey'
-                  : '#${settings.surfaceGreyColor!.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
-              onTap: () => _showGreyColorPicker(ctrl, palette),
-            ),
-          if (_matchesQuery('Appearance & Grid', [
+            'Fonts',
             'Font Style',
+            'Upload custom font',
+            'Reset typography',
+            'TTF',
+            'OTF',
             settings.appFont,
+            settings.customFontName ?? '',
           ]))
             _ChevronSettingsRow(
               palette: palette,
               icon: Icons.font_download_outlined,
-              title: 'Font Style',
+              title: 'Fonts',
               subtitle: settings.appFont,
-              onTap: () => _showChoiceSheet(
-                palette: palette,
-                title: 'Font Style',
-                options: <String>[
-                  'System Default',
-                  ...ctrl.importedFonts.map(
-                    (font) => 'Custom: ${font['name']}',
-                  ),
-                ],
-                current: settings.appFont,
-                onSelected: ctrl.setAppFont,
-              ),
-            ),
-          if (_matchesQuery('Appearance & Grid', [
-            'Upload custom font',
-            'TTF',
-            'OTF',
-            settings.customFontName ?? '',
-          ]))
-            _ActionPillSettingsRow(
-              palette: palette,
-              icon: Icons.file_upload_outlined,
-              title: 'Upload custom font',
-              subtitle: settings.customFontName == null
-                  ? 'Choose a .ttf or .otf file for the whole app'
-                  : 'Active: ${settings.customFontName}',
-              buttonLabel: SolariumStrings.tr('choose_file'),
-              onPressed: () async {
-                final loaded = await ctrl.pickAndApplyCustomFont();
-                if (mounted) {
-                  _showSnack(
-                    loaded
-                        ? 'Custom font applied across the app'
-                        : 'No valid font was selected',
-                  );
-                }
-              },
-            ),
-          if (settings.customFontName != null)
-            _ActionPillSettingsRow(
-              palette: palette,
-              icon: Icons.refresh_rounded,
-              title: 'Reset typography',
-              subtitle: 'Return every screen to the system font',
-              buttonLabel: 'Reset',
-              onPressed: ctrl.resetToSystemFont,
+              onTap: () => _showFontsSheet(ctrl, palette),
             ),
           if (_matchesQuery('Appearance & Grid', [
             'Remember Scroll Position',
@@ -1291,84 +1546,6 @@ class _SettingsScreenState extends State<SettingsScreen>
               onChanged: ctrl.setRememberScrollPosition,
             ),
           if (_matchesQuery('Appearance & Grid', [
-            'Grid Columns',
-            'pinch-to-zoom',
-            'mosaic',
-            'columns',
-          ]))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      _SettingsIconBox(
-                        icon: Icons.grid_view_rounded,
-                        palette: palette,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Grid Columns',
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${settings.gridColumns} columns · synced with pinch-to-zoom',
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _StepperCircleButton(
-                        icon: Icons.remove_rounded,
-                        palette: palette,
-                        onTap: () =>
-                            ctrl.setGridColumns(settings.gridColumns - 1),
-                      ),
-                      SizedBox(
-                        width: 28,
-                        child: Text(
-                          '${settings.gridColumns}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      _StepperCircleButton(
-                        icon: Icons.add_rounded,
-                        palette: palette,
-                        onTap: () =>
-                            ctrl.setGridColumns(settings.gridColumns + 1),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  ExpressiveColumnsSlider(
-                    value: settings.gridColumns,
-                    min: 2,
-                    max: 12,
-                    palette: palette,
-                    onChanged: ctrl.setGridColumns,
-                  ),
-                ],
-              ),
-            ),
-          if (_matchesQuery('Appearance & Grid', [
             'Show Media Badges',
             'GIF badges',
             'video duration',
@@ -1378,7 +1555,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               icon: Icons.label_outline_rounded,
               title: 'Show Media Badges',
               subtitle:
-                  'Display video duration and GIF badges on grid thumbnails',
+                  SolariumStrings.tx('Display video duration and GIF badges on grid thumbnails'),
               value: settings.showMediaBadges,
               onChanged: ctrl.setShowMediaBadges,
             ),
@@ -1433,19 +1610,7 @@ class _SettingsScreenState extends State<SettingsScreen>
         ];
 
         final viewerRows = <Widget>[
-          if (_matchesQuery('Viewer & Playback', [
-            'Auto-Play Videos',
-            'playback',
-            'videos',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.play_circle_outline_rounded,
-              title: 'Auto-Play Videos',
-              subtitle: 'Start playback automatically when opening videos',
-              value: settings.autoPlayVideos,
-              onChanged: ctrl.setAutoPlayVideos,
-            ),
+          // Photo / viewer options first
           if (_matchesQuery('Viewer & Playback', [
             'Carousel scrubber',
             'Samsung-style carousel',
@@ -1475,43 +1640,19 @@ class _SettingsScreenState extends State<SettingsScreen>
               value: settings.omnidirectionalSelection,
               onChanged: ctrl.setOmnidirectionalSelection,
             ),
+          // Video playback options below
           if (_matchesQuery('Viewer & Playback', [
-            'Delete instantly',
-            'delete',
-            'prompt',
-            'confirm',
+            'Auto-Play Videos',
+            'playback',
+            'videos',
           ]))
             _SwitchSettingsRow(
               palette: palette,
-              icon: Icons.delete_sweep_outlined,
-              title: 'Delete instantly',
-              subtitle: settings.deleteInstantly
-                  ? 'Delete items and folders immediately without asking'
-                  : 'Ask for confirmation before deleting',
-              value: settings.deleteInstantly,
-              onChanged: ctrl.setDeleteInstantly,
-            ),
-          if (_matchesQuery('Viewer & Playback', [
-            'Gesture Zone Width',
-            'brightness zone',
-            'volume zone',
-            'edge gesture',
-          ]))
-            _GestureZoneWidthSettingsRow(
-              palette: palette,
-              value: settings.gestureZoneWidth,
-              onChanged: ctrl.setGestureZoneWidth,
-            ),
-          if (_matchesQuery('Viewer & Playback', [
-            'Gesture Zone Height',
-            'vertical depth',
-            'brightness height',
-            'volume height',
-          ]))
-            _GestureZoneHeightSettingsRow(
-              palette: palette,
-              value: settings.gestureZoneHeight,
-              onChanged: ctrl.setGestureZoneHeight,
+              icon: Icons.play_circle_outline_rounded,
+              title: 'Auto-Play Videos',
+              subtitle: 'Start playback automatically when opening videos',
+              value: settings.autoPlayVideos,
+              onChanged: ctrl.setAutoPlayVideos,
             ),
           if (_matchesQuery('Viewer & Playback', [
             'Start Videos Muted',
@@ -1529,7 +1670,7 @@ class _SettingsScreenState extends State<SettingsScreen>
               onChanged: ctrl.setStartVideosMuted,
             ),
           if (_matchesQuery('Viewer & Playback', [
-            'Video Skip Interval',
+            SolariumStrings.tx('Video Skip Interval'),
             'rewind',
             'fast forward',
             'seek',
@@ -1553,7 +1694,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Video Skip Interval',
+                              SolariumStrings.tx('Video Skip Interval'),
                               style: TextStyle(
                                 color: palette.textPrimary,
                                 fontSize: 15,
@@ -1610,6 +1751,28 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                 ],
               ),
+            ),
+          if (_matchesQuery('Viewer & Playback', [
+            SolariumStrings.tx('Gesture Zone Width'),
+            'brightness zone',
+            'volume zone',
+            'edge gesture',
+          ]))
+            _GestureZoneWidthSettingsRow(
+              palette: palette,
+              value: settings.gestureZoneWidth,
+              onChanged: ctrl.setGestureZoneWidth,
+            ),
+          if (_matchesQuery('Viewer & Playback', [
+            SolariumStrings.tx('Gesture Zone Height'),
+            'vertical depth',
+            'brightness height',
+            'volume height',
+          ]))
+            _GestureZoneHeightSettingsRow(
+              palette: palette,
+              value: settings.gestureZoneHeight,
+              onChanged: ctrl.setGestureZoneHeight,
             ),
         ];
 
@@ -1677,38 +1840,12 @@ class _SettingsScreenState extends State<SettingsScreen>
 
         final vaultRows = <Widget>[
           if (_matchesQuery('Vault & Privacy', [
+            'Vault',
             'Vault protection',
             'PIN protection',
             'biometric',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.shield_rounded,
-              title: 'Vault protection',
-              subtitle: settings.vaultProtectionEnabled
-                  ? 'PIN protection is enabled for vaulted media'
-                  : 'Require PIN protection before opening Vault',
-              value: settings.vaultProtectionEnabled,
-              onChanged: ctrl.setVaultProtection,
-            ),
-          if (_matchesQuery('Vault & Privacy', [
             'Set Vault PIN',
             'Change Vault PIN',
-          ]))
-            _ActionPillSettingsRow(
-              palette: palette,
-              icon: Icons.password_rounded,
-              title: settings.vaultPin == null
-                  ? 'Set Vault PIN'
-                  : 'Change Vault PIN',
-              subtitle: settings.vaultPin == null
-                  ? 'Add a PIN for protected Vault access'
-                  : 'Update the PIN used to unlock Vault',
-              buttonLabel: settings.vaultPin == null ? 'Set' : 'Change',
-              onPressed: () => _setVaultPin(ctrl, palette),
-            ),
-          if (_matchesQuery('Vault & Privacy', [
-            'Vault',
             'vaulted',
             'restore',
             'unvault',
@@ -1716,11 +1853,13 @@ class _SettingsScreenState extends State<SettingsScreen>
             _ChevronSettingsRow(
               palette: palette,
               icon: Icons.lock_rounded,
-              title: 'Vault',
+              title: SolariumStrings.tr('vault'),
               subtitle: ctrl.vaultItems.isEmpty
-                  ? 'Empty'
-                  : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted',
-              onTap: () => _openVault(ctrl, palette),
+                  ? (settings.vaultProtectionEnabled
+                        ? 'Empty · Protection on'
+                        : 'Empty')
+                  : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted${settings.vaultProtectionEnabled ? ' · Protected' : ''}',
+              onTap: () => _showVaultSettingsSheet(ctrl, palette),
             ),
           if (_matchesQuery('Vault & Privacy', [
             'Hidden Albums',
@@ -1901,62 +2040,24 @@ class _SettingsScreenState extends State<SettingsScreen>
               onTap: () => _showSolariumWrapped(ctrl, palette),
             ),
           if (_matchesQuery('Storage & Trash', [
-            'Auto-Delete Trash After',
-            'trash',
+            'Trash',
+            SolariumStrings.tx('Auto-Delete Trash After'),
+            'Delete instantly',
+            'delete',
+            'prompt',
+            'confirm',
             '7d',
             '15d',
             '30d',
           ]))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _SettingsIconBox(
-                        icon: Icons.delete_outline_rounded,
-                        palette: palette,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          'Auto-Delete Trash After',
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  SolariumSegmentedControl<TrashAutoDeleteOption>(
-                    options: const [
-                      SolariumSegmentedOption(
-                        value: TrashAutoDeleteOption.days7,
-                        label: '7d',
-                      ),
-                      SolariumSegmentedOption(
-                        value: TrashAutoDeleteOption.days15,
-                        label: '15d',
-                      ),
-                      SolariumSegmentedOption(
-                        value: TrashAutoDeleteOption.days30,
-                        label: '30d',
-                      ),
-                      SolariumSegmentedOption(
-                        value: TrashAutoDeleteOption.off,
-                        label: 'Off',
-                      ),
-                    ],
-                    selected: settings.trashAutoDelete,
-                    palette: palette,
-                    onSelected: ctrl.setTrashAutoDelete,
-                  ),
-                ],
-              ),
+            _ChevronSettingsRow(
+              palette: palette,
+              icon: Icons.delete_outline_rounded,
+              title: SolariumStrings.tr('trash'),
+              subtitle: settings.deleteInstantly
+                  ? 'Delete instantly · Auto-delete: ${settings.trashAutoDelete.name}'
+                  : 'Ask before deleting · Auto-delete: ${settings.trashAutoDelete.name}',
+              onTap: () => _showTrashSettingsSheet(ctrl, palette),
             ),
           if (_matchesQuery('Storage & Trash', [
             'Clear App Cache',
@@ -2281,23 +2382,15 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                       const SizedBox(height: 22),
                     ],
-                    if (languageRows.isNotEmpty || navigationOrderMatches) ...[
+                    if (languageRows.isNotEmpty) ...[
                       _SectionLabel(
                         title: SolariumStrings.tr('navigation_gestures'),
                         palette: palette,
                       ),
-                      if (languageRows.isNotEmpty)
-                        _SettingsGroupCard(
-                          palette: palette,
-                          children: _withDividers(palette, languageRows),
-                        ),
-                      if (navigationOrderMatches) ...[
-                        const SizedBox(height: 12),
-                        _NavigationOrderCard(
-                          palette: palette,
-                          controller: ctrl,
-                        ),
-                      ],
+                      _SettingsGroupCard(
+                        palette: palette,
+                        children: _withDividers(palette, languageRows),
+                      ),
                       const SizedBox(height: 22),
                     ],
                     if (viewerRows.isNotEmpty) ...[
@@ -2377,18 +2470,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                     ],
                   ],
-                ),
-                Positioned(
-                  top: 4,
-                  left: 8,
-                  child: IconButton(
-                    tooltip: SolariumStrings.tr('back'),
-                    icon: Icon(
-                      Icons.arrow_back_rounded,
-                      color: palette.textPrimary,
-                    ),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
                 ),
               ],
             ),
@@ -2550,7 +2631,7 @@ class _AccentPickerSheetState extends State<_AccentPickerSheet> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Hue',
+                  SolariumStrings.tx('Hue'),
                   style: TextStyle(
                     color: widget.palette.textSecondary,
                     fontWeight: FontWeight.w700,
@@ -2564,7 +2645,7 @@ class _AccentPickerSheetState extends State<_AccentPickerSheet> {
                   onChanged: (value) => _setHsv(_hsv.withHue(value)),
                 ),
                 Text(
-                  'Brightness',
+                  SolariumStrings.tx('Brightness'),
                   style: TextStyle(
                     color: widget.palette.textSecondary,
                     fontWeight: FontWeight.w700,
@@ -2609,7 +2690,7 @@ class _AccentPickerSheetState extends State<_AccentPickerSheet> {
                   width: double.infinity,
                   child: FilledButton(
                     onPressed: _apply,
-                    child: const Text('Apply custom colour'),
+                    child: Text(SolariumStrings.tx('Apply custom colour')),
                   ),
                 ),
               ],
@@ -2966,7 +3047,7 @@ class _GestureZoneWidthSettingsRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Gesture Zone Width',
+                      SolariumStrings.tx('Gesture Zone Width'),
                       style: TextStyle(
                         color: palette.textPrimary,
                         fontSize: 15,
@@ -3063,7 +3144,7 @@ class _GestureZoneHeightSettingsRow extends StatelessWidget {
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
-                  'Gesture Zone Height',
+                  SolariumStrings.tx('Gesture Zone Height'),
                   style: TextStyle(
                     color: palette.textPrimary,
                     fontSize: 15,

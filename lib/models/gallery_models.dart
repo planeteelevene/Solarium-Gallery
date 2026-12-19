@@ -15,7 +15,7 @@ enum SlideshowTransition { fade, slide, zoom, none }
 
 enum MediaLoadStatus { initial, loading, loaded, permissionDenied, error }
 
-enum UniversalSearchType { all, folders, images, gifs, videos }
+enum UniversalSearchType { all, folders, images, videos, gifs, screenshots }
 
 class DevicePermissionSnapshot {
   const DevicePermissionSnapshot({
