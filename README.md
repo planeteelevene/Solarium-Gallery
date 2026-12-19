@@ -1,10 +1,10 @@
-# Solarium Gallery
+# ➜ Solarium Gallery
 
 Solarium Gallery is a media gallery and video player built with Flutter and native Android integrations. It pairs album management and media actions with a custom video playback experience designed for smooth control on mobile screens.
 
 ## Getting Started
 
-## - Key Features:
+## 📦 - Key Features:
 
 • Design & Interface: Material You styling with adaptive, modern surfaces, smooth transitions, and a clean local-first layout.
 
