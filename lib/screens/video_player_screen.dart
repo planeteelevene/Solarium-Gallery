@@ -43,7 +43,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _locked = false;
   bool _loop = true;
   bool _backgroundPlay = false;
-  bool _rotationLocked = false;
+  bool _rotationLocked = true;
   bool _wasPlayingBeforeBackground = false;
   final ValueNotifier<double> _hudValue = ValueNotifier(0.0);
   final ValueNotifier<bool> _showHud = ValueNotifier(false);
@@ -119,7 +119,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _nativeChannel.setMethodCallHandler(_handleNativeMethodCall);
     widget.controller.addListener(_onControllerChanged);
     _backgroundPlay = widget.controller.isBackgroundPlayEnabled;
-    unawaited(_enableDynamicRotation());
+    unawaited(_restoreAppOrientation());
     unawaited(_initialize());
   }
 
@@ -1716,7 +1716,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
         icon: _rotationLocked
             ? Icons.screen_lock_rotation_rounded
             : Icons.screen_rotation_rounded,
-        active: _rotationLocked,
+        active: !_rotationLocked,
         onTap: _toggleOrientation,
         segmentIndex: i,
         segmentCount: n,

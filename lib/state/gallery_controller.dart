@@ -4433,6 +4433,45 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<bool> deleteImportedFont(String name) async {
+    final index = _importedFonts.indexWhere((entry) => entry['name'] == name);
+    if (index == -1) return false;
+    final removed = _importedFonts.removeAt(index);
+    final path = removed['path'];
+    if (path != null && path.isNotEmpty) {
+      try {
+        final file = File(path);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {
+        // Still remove the font entry even if the backing file is already gone.
+      }
+    }
+    final family = SolariumTheme.fontFamilyFor('Custom: $name');
+    if (family != null) {
+      _loadedFontFamilies.remove(family);
+    }
+    await _preferences?.setStringList(
+      'settings.importedFonts',
+      _importedFonts
+          .map((entry) => '${entry['name']}\t${entry['path']}')
+          .toList(),
+    );
+    if (_settings.customFontName == name ||
+        _settings.appFont == 'Custom: $name') {
+      _settings = _settings.copyWith(
+        appFont: 'System Default',
+        clearCustomFont: true,
+      );
+      await _preferences?.setString('settings.appFont', 'System Default');
+      await _preferences?.remove('settings.customFontName');
+      await _preferences?.remove('settings.customFontPath');
+    }
+    notifyListeners();
+    return true;
+  }
+
   String get uploadedFontFamily => _uploadedFontFamily;
 
   void setRememberScrollPosition(bool enabled) {

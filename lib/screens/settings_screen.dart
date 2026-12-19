@@ -470,12 +470,40 @@ class _SettingsScreenState extends State<SettingsScreen>
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            trailing: settings.appFont == options[i]
-                                ? Icon(
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (settings.appFont == options[i])
+                                  Icon(
                                     Icons.check_rounded,
                                     color: palette.accentSoftText,
-                                  )
-                                : null,
+                                  ),
+                                if (i > 0 &&
+                                    ctrl.importedFonts[i - 1]['name'] !=
+                                        null) ...[
+                                  if (settings.appFont == options[i])
+                                    const SizedBox(width: 4),
+                                  IconButton(
+                                    tooltip: SolariumStrings.tx('Delete font'),
+                                    icon: Icon(
+                                      Icons.delete_outline_rounded,
+                                      color: palette.textSecondary,
+                                      size: 20,
+                                    ),
+                                    onPressed: () async {
+                                      final fontName =
+                                          ctrl.importedFonts[i - 1]['name']!;
+                                      final deleted = await ctrl
+                                          .deleteImportedFont(fontName);
+                                      if (!mounted) return;
+                                      if (deleted) {
+                                        _showSnack('Removed $fontName');
+                                      }
+                                    },
+                                  ),
+                                ],
+                              ],
+                            ),
                             onTap: () {
                               ctrl.setAppFont(options[i]);
                               Navigator.pop(sheetCtx);
