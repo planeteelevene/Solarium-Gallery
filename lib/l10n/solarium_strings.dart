@@ -220,8 +220,8 @@ class SolariumStrings {
           'Centre pour grouper · Bord pour réordonner',
       'Video album': 'Album vidéo',
       'Seconds per image (1–120s)': 'Secondes par image (1–120 s)',
-      'Version 1.0.0 · Tap to view features':
-          'Version 1.0.0 · Voir les fonctionnalités',
+      'Version 1.0.2 · Tap to view features':
+          'Version 1.0.2 · Voir les fonctionnalités',
     },
     'Spanish': {
       'Search all settings...': 'Buscar en todos los ajustes...',
@@ -385,8 +385,8 @@ class SolariumStrings {
           'Centro para agrupar · Borde para reordenar',
       'Video album': 'Álbum de vídeo',
       'Seconds per image (1–120s)': 'Segundos por imagen (1–120 s)',
-      'Version 1.0.0 · Tap to view features':
-          'Versión 1.0.0 · Ver funciones',
+      'Version 1.0.2 · Tap to view features':
+          'Versión 1.0.2 · Ver funciones',
     },
     'Japanese': {
       'Search all settings...': '設定を検索...',
@@ -548,8 +548,8 @@ class SolariumStrings {
           '中央でグループ化・端で並べ替え',
       'Video album': '動画アルバム',
       'Seconds per image (1–120s)': '1枚あたりの秒数（1–120秒）',
-      'Version 1.0.0 · Tap to view features':
-          'バージョン 1.0.0 · 機能を表示',
+      'Version 1.0.2 · Tap to view features':
+          'バージョン 1.0.2 · 機能を表示',
     },
   };
 
@@ -615,8 +615,8 @@ class SolariumStrings {
       'grey_colour': 'Grey surface colour',
       'delete_instantly': 'Delete instantly',
       'save_copy_now': 'Save a copy now',
-      'export_everything': 'Export everything',
-      'import_everything': 'Import everything',
+      'export_everything': 'Export settings',
+      'import_everything': 'Import settings',
       'restore_from_copy': 'Restore from a copy',
       'turn_off_auto_copy': 'Turn off auto-copy',
       'save': 'Save',
@@ -688,8 +688,8 @@ class SolariumStrings {
       'grey_colour': 'Gray surface color',
       'delete_instantly': 'Delete instantly',
       'save_copy_now': 'Save a copy now',
-      'export_everything': 'Export everything',
-      'import_everything': 'Import everything',
+      'export_everything': 'Export settings',
+      'import_everything': 'Import settings',
       'restore_from_copy': 'Restore from a copy',
       'turn_off_auto_copy': 'Turn off auto-copy',
       'save': 'Save',
@@ -761,8 +761,8 @@ class SolariumStrings {
       'grey_colour': 'Couleur grise de surface',
       'delete_instantly': 'Supprimer instantanément',
       'save_copy_now': 'Enregistrer une copie',
-      'export_everything': 'Tout exporter',
-      'import_everything': 'Tout importer',
+      'export_everything': 'Exporter les paramètres',
+      'import_everything': 'Importer les paramètres',
       'restore_from_copy': 'Restaurer une copie',
       'turn_off_auto_copy': 'Désactiver la copie auto',
       'save': 'Enregistrer',
@@ -834,8 +834,8 @@ class SolariumStrings {
       'grey_colour': 'Color gris de superficie',
       'delete_instantly': 'Eliminar al instante',
       'save_copy_now': 'Guardar una copia ahora',
-      'export_everything': 'Exportar todo',
-      'import_everything': 'Importar todo',
+      'export_everything': 'Exportar ajustes',
+      'import_everything': 'Importar ajustes',
       'restore_from_copy': 'Restaurar desde una copia',
       'turn_off_auto_copy': 'Desactivar copia automática',
       'save': 'Guardar',
@@ -907,8 +907,8 @@ class SolariumStrings {
       'grey_colour': 'グレーのサーフェス色',
       'delete_instantly': '確認なしで削除',
       'save_copy_now': '今すぐコピーを保存',
-      'export_everything': 'すべてエクスポート',
-      'import_everything': 'すべてインポート',
+      'export_everything': '設定をエクスポート',
+      'import_everything': '設定をインポート',
       'restore_from_copy': 'コピーから復元',
       'turn_off_auto_copy': '自動コピーをオフ',
       'save': '保存',

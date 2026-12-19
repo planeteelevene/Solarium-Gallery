@@ -2592,7 +2592,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                 children: [
                   MediaArtworkTile(
                     item: item,
-                    showBadges: ctrl.settings.showMediaBadges,
+                    showBadges: true,
                     thumbnailSize:
                         mosaicActive &&
                             _MosaicGridDelegate.isFeatureIndex(index, gridCols)

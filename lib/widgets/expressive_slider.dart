@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/solarium_theme.dart';
@@ -207,7 +208,10 @@ class SolariumSegmentedControl<T> extends StatelessWidget {
                 children: [
                   Expanded(
                     child: InkWell(
-                      onTap: () => onSelected(opt.value),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        onSelected(opt.value);
+                      },
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 160),
                         alignment: Alignment.center,

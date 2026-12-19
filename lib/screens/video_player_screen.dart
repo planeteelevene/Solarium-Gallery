@@ -1,10 +1,10 @@
 import '../widgets/sample_artwork.dart';
 
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 
 import '../models/gallery_models.dart';
@@ -98,6 +98,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   late MediaItem _displayItem;
 
   static const _speeds = <double>[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+  static const _moreOrderPrefKey = 'video_player.more_menu.order';
+  static const _moreHiddenPrefKey = 'video_player.more_menu.hidden';
+  static const _defaultMoreMenuOrder = <String>[
+    'subtitles',
+    'fonts',
+    'share',
+    'details',
+    'rename',
+    'delete',
+  ];
+  List<String> _moreMenuOrder = List<String>.from(_defaultMoreMenuOrder);
+  Set<String> _moreMenuHidden = <String>{};
 
   @override
   void initState() {
@@ -119,6 +131,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _nativeChannel.setMethodCallHandler(_handleNativeMethodCall);
     widget.controller.addListener(_onControllerChanged);
     _backgroundPlay = widget.controller.isBackgroundPlayEnabled;
+    unawaited(_loadMoreMenuPrefs());
     unawaited(_restoreAppOrientation());
     unawaited(_initialize());
   }
@@ -899,202 +912,645 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     await widget.controller.shareItems([_displayItem]);
   }
 
+  Future<void> _loadMoreMenuPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedOrder = prefs.getStringList(_moreOrderPrefKey);
+    final savedHidden = prefs.getStringList(_moreHiddenPrefKey);
+    final mergedOrder = <String>[];
+    if (savedOrder != null) {
+      for (final id in savedOrder) {
+        if (_defaultMoreMenuOrder.contains(id) && !mergedOrder.contains(id)) {
+          mergedOrder.add(id);
+        }
+      }
+    }
+    for (final id in _defaultMoreMenuOrder) {
+      if (!mergedOrder.contains(id)) {
+        mergedOrder.add(id);
+      }
+    }
+    final hidden = (savedHidden ?? const <String>[])
+        .where(_defaultMoreMenuOrder.contains)
+        .toSet();
+    if (!mounted) return;
+    setState(() {
+      _moreMenuOrder = mergedOrder;
+      _moreMenuHidden = hidden;
+    });
+  }
+
+  Future<void> _saveMoreMenuPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_moreOrderPrefKey, _moreMenuOrder);
+    await prefs.setStringList(_moreHiddenPrefKey, _moreMenuHidden.toList());
+  }
+
+  (String, IconData) _moreMenuMeta(String id) {
+    return switch (id) {
+      'subtitles' => ('Subtitles', Icons.subtitles_rounded),
+      'fonts' => ('Fonts', Icons.font_download_rounded),
+      'share' => ('Share', Icons.share_rounded),
+      'details' => ('Details', Icons.info_outline_rounded),
+      'rename' => ('Rename', Icons.edit_rounded),
+      'delete' => ('Delete', Icons.delete_outline_rounded),
+      _ => (id, Icons.circle_outlined),
+    };
+  }
+
+  Widget _buildMoreMenuTile(
+    BuildContext sheetContext,
+    SolariumPalette palette,
+    String id,
+  ) {
+    return switch (id) {
+      'subtitles' => ListTile(
+        leading: const Icon(Icons.subtitles_rounded),
+        title: const Text('Subtitles'),
+        onTap: () async {
+          _haptic();
+          await showSubtitleSheet(
+            context: sheetContext,
+            ctrl: widget.controller,
+            fonts: false,
+            palette: palette,
+            videoPath: () async =>
+                (await _displayItem.assetEntity?.file)?.path,
+            currentPath: _subtitlePath,
+            onSelect: _applySubtitle,
+          );
+        },
+      ),
+      'fonts' => ListTile(
+        leading: const Icon(Icons.font_download_rounded),
+        title: const Text('Fonts'),
+        onTap: () async {
+          _haptic();
+          await showSubtitleSheet(
+            context: sheetContext,
+            ctrl: widget.controller,
+            fonts: true,
+            palette: palette,
+            videoPath: () async =>
+                (await _displayItem.assetEntity?.file)?.path,
+            currentPath: _subtitlePath,
+            onSelect: _applySubtitle,
+          );
+        },
+      ),
+      'share' => ListTile(
+        leading: const Icon(Icons.share_rounded),
+        title: const Text('Share'),
+        onTap: () {
+          _haptic();
+          Navigator.pop(sheetContext);
+          _share();
+        },
+      ),
+      'details' => ListTile(
+        leading: const Icon(Icons.info_outline_rounded),
+        title: const Text('Details'),
+        onTap: () {
+          _haptic();
+          Navigator.pop(sheetContext);
+          _showDetails(palette);
+        },
+      ),
+      'rename' => ListTile(
+        leading: const Icon(Icons.edit_rounded),
+        title: const Text('Rename'),
+        onTap: () {
+          _haptic();
+          Navigator.pop(sheetContext);
+          _showRename(palette);
+        },
+      ),
+      'delete' => ListTile(
+        leading: const Icon(Icons.delete_outline_rounded),
+        title: const Text('Delete'),
+        onTap: () async {
+          _haptic();
+          Navigator.pop(sheetContext);
+          if (!mounted) return;
+          final ctrl = widget.controller;
+          final inTrash =
+              widget.albumTitle == 'Trash' ||
+              ctrl.trashItems.any((m) => m.id == _displayItem.id);
+          if (!ctrl.settings.deleteInstantly) {
+            final confirmed = await showSolariumDeleteConfirmation(
+              context: context,
+              palette: palette,
+              title: inTrash
+                  ? 'Delete "${_displayItem.title}" permanently?'
+                  : 'Delete "${_displayItem.title}"?',
+              message: inTrash
+                  ? 'This item will be permanently deleted and cannot be recovered.'
+                  : 'This item will be moved to Trash.',
+              confirmLabel: inTrash ? 'Delete permanently' : 'Delete',
+            );
+            if (!confirmed || !mounted) return;
+          }
+          final ok = inTrash
+              ? await ctrl.permanentlyDeleteTrashItems({_displayItem.id})
+              : await ctrl.moveItemsToTrash(
+                  _displayItem.sourceAlbumId ?? '',
+                  {_displayItem.id},
+                );
+          if (!mounted) return;
+          if (!ok) {
+            showSolariumToast(
+              context,
+              'Could not delete ${_displayItem.title}',
+              bottom: 110,
+            );
+            return;
+          }
+          _isDismissingRoute = true;
+          showSolariumToast(
+            context,
+            inTrash
+                ? 'Deleted ${_displayItem.title} permanently'
+                : 'Moved ${_displayItem.title} to Trash',
+            bottom: 110,
+          );
+          Navigator.pop(context);
+        },
+        onLongPress:
+            !(widget.albumTitle == 'Trash' ||
+                widget.controller.trashItems.any(
+                  (m) => m.id == _displayItem.id,
+                ))
+            ? null
+            : () {
+                HapticFeedback.lightImpact();
+                Navigator.pop(sheetContext);
+                showSolariumTrashActionsSheet(
+                  context: context,
+                  palette: palette,
+                  onRestore: () async {
+                    await widget.controller.restoreTrashItems({
+                      _displayItem.id,
+                    });
+                    if (!mounted) return;
+                    showSolariumToast(
+                      context,
+                      'Restored ${_displayItem.title}',
+                      bottom: 110,
+                    );
+                    Navigator.pop(context);
+                  },
+                  onDeletePermanently: () async {
+                    final albumId = _displayItem.sourceAlbumId ?? '';
+                    final ok = await widget.controller
+                        .permanentlyDeleteMediaItem(
+                          albumId,
+                          _displayItem,
+                        );
+                    if (!mounted) return;
+                    if (!ok) {
+                      showSolariumToast(
+                        context,
+                        'Could not delete ${_displayItem.title}',
+                        bottom: 110,
+                      );
+                      return;
+                    }
+                    _isDismissingRoute = true;
+                    showSolariumToast(
+                      context,
+                      'Deleted ${_displayItem.title} permanently',
+                      bottom: 110,
+                    );
+                    Navigator.pop(context);
+                  },
+                );
+              },
+      ),
+      _ => const SizedBox.shrink(),
+    };
+  }
+
   Future<void> _showOverflow(SolariumPalette palette) async {
+    bool editing = false;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: palette.menuSurface,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: palette.textSecondary,
-                borderRadius: BorderRadius.circular(99),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final visibleIds = _moreMenuOrder
+              .where((id) => !_moreMenuHidden.contains(id))
+              .toList();
+          return SafeArea(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.textSecondary,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 10, 4),
+                    child: Row(
+                      children: [
+                        Text(
+                          editing ? 'Edit More Menu' : 'More',
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const Spacer(),
+                        if (editing)
+                          TextButton(
+                            onPressed: () {
+                              _haptic();
+                              setState(() {
+                                _moreMenuOrder = List<String>.from(
+                                  _defaultMoreMenuOrder,
+                                );
+                                _moreMenuHidden = <String>{};
+                              });
+                              setSheetState(() {});
+                              unawaited(_saveMoreMenuPrefs());
+                            },
+                            child: Text(
+                              'Reset',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        TextButton.icon(
+                          onPressed: () {
+                            _haptic();
+                            setSheetState(() => editing = !editing);
+                          },
+                          icon: Icon(
+                            editing ? Icons.check_rounded : Icons.tune_rounded,
+                            size: 18,
+                            color: palette.accentSoftText,
+                          ),
+                          label: Text(
+                            editing ? 'Done' : 'Edit',
+                            style: TextStyle(
+                              color: palette.accentSoftText,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (editing)
+                    ReorderableListView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      buildDefaultDragHandles: false,
+                      itemCount: _moreMenuOrder.length,
+                      onReorderItem: (oldIndex, newIndex) {
+                        _haptic();
+                        setState(() {
+                          final moved = _moreMenuOrder.removeAt(oldIndex);
+                          _moreMenuOrder.insert(newIndex, moved);
+                        });
+                        setSheetState(() {});
+                        unawaited(_saveMoreMenuPrefs());
+                      },
+                      itemBuilder: (context, index) {
+                        final id = _moreMenuOrder[index];
+                        final (label, icon) = _moreMenuMeta(id);
+                        final isVisible = !_moreMenuHidden.contains(id);
+                        return ListTile(
+                          key: ValueKey('more_menu_$id'),
+                          leading: ReorderableDragStartListener(
+                            index: index,
+                            child: Icon(
+                              Icons.drag_handle_rounded,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                          title: Row(
+                            children: [
+                              Icon(
+                                icon,
+                                size: 20,
+                                color: isVisible
+                                    ? palette.textPrimary
+                                    : palette.textSecondary,
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  color: isVisible
+                                      ? palette.textPrimary
+                                      : palette.textSecondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                          trailing: Switch(
+                            value: isVisible,
+                            activeThumbColor: Colors.white,
+                            activeTrackColor: palette.switchActiveTrack,
+                            inactiveThumbColor: palette.textSecondary,
+                            inactiveTrackColor: palette.elevated,
+                            onChanged: (show) {
+                              _haptic();
+                              setState(() {
+                                if (show) {
+                                  _moreMenuHidden.remove(id);
+                                } else {
+                                  _moreMenuHidden.add(id);
+                                }
+                              });
+                              setSheetState(() {});
+                              unawaited(_saveMoreMenuPrefs());
+                            },
+                          ),
+                        );
+                      },
+                    )
+                  else if (visibleIds.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                      child: Column(
+                        children: [
+                          Text(
+                            'All menu buttons are hidden.',
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            onPressed: () {
+                              _haptic();
+                              setSheetState(() => editing = true);
+                            },
+                            child: Text(
+                              'Edit buttons',
+                              style: TextStyle(
+                                color: palette.accentSoftText,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    for (final id in visibleIds)
+                      _buildMoreMenuTile(sheetContext, palette, id),
+                  const SizedBox(height: 8),
+                ],
               ),
             ),
-            ListTile(
-              leading: const Icon(Icons.subtitles_rounded),
-              title: const Text('Subtitles'),
-              onTap: () async {
-                _haptic();
-                await showSubtitleSheet(
-                  context: sheetContext,
-                  ctrl: widget.controller,
-                  fonts: false,
-                  palette: palette,
-                  videoPath: () async =>
-                      (await _displayItem.assetEntity?.file)?.path,
-                  currentPath: _subtitlePath,
-                  onSelect: _applySubtitle,
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.font_download_rounded),
-              title: const Text('Fonts'),
-              onTap: () async {
-                _haptic();
-                await showSubtitleSheet(
-                  context: sheetContext,
-                  ctrl: widget.controller,
-                  fonts: true,
-                  palette: palette,
-                  videoPath: () async =>
-                      (await _displayItem.assetEntity?.file)?.path,
-                  currentPath: _subtitlePath,
-                  onSelect: _applySubtitle,
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.share_rounded),
-              title: const Text('Share'),
-              onTap: () {
-                _haptic();
-                Navigator.pop(sheetContext);
-                _share();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('Details'),
-              onTap: () {
-                _haptic();
-                Navigator.pop(sheetContext);
-                _showDetails(palette);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_rounded),
-              title: const Text('Rename'),
-              onTap: () {
-                _haptic();
-                Navigator.pop(sheetContext);
-                _showRename(palette);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.delete_outline_rounded),
-              title: const Text('Delete'),
-              onTap: () async {
-                _haptic();
-                Navigator.pop(sheetContext);
-                if (!mounted) return;
-                final ctrl = widget.controller;
-                final inTrash =
-                    widget.albumTitle == 'Trash' ||
-                    ctrl.trashItems.any((m) => m.id == _displayItem.id);
-                if (!ctrl.settings.deleteInstantly) {
-                  final confirmed = await showSolariumDeleteConfirmation(
-                    context: context,
-                    palette: palette,
-                    title: inTrash
-                        ? 'Delete "${_displayItem.title}" permanently?'
-                        : 'Delete "${_displayItem.title}"?',
-                    message: inTrash
-                        ? 'This item will be permanently deleted and cannot be recovered.'
-                        : 'This item will be moved to Trash.',
-                    confirmLabel: inTrash ? 'Delete permanently' : 'Delete',
-                  );
-                  if (!confirmed || !mounted) return;
-                }
-                final ok = inTrash
-                    ? await ctrl.permanentlyDeleteTrashItems({_displayItem.id})
-                    : await ctrl.moveItemsToTrash(
-                        _displayItem.sourceAlbumId ?? '',
-                        {_displayItem.id},
-                      );
-                if (!mounted) return;
-                if (!ok) {
-                  showSolariumToast(
-                    context,
-                    'Could not delete ${_displayItem.title}',
-                    bottom: 110,
-                  );
-                  return;
-                }
-                _isDismissingRoute = true;
-                showSolariumToast(
-                  context,
-                  inTrash
-                      ? 'Deleted ${_displayItem.title} permanently'
-                      : 'Moved ${_displayItem.title} to Trash',
-                  bottom: 110,
-                );
-                Navigator.pop(context);
-              },
-              onLongPress:
-                  !(widget.albumTitle == 'Trash' ||
-                      widget.controller.trashItems.any(
-                        (m) => m.id == _displayItem.id,
-                      ))
-                  ? null
-                  : () {
-                      HapticFeedback.lightImpact();
-                      Navigator.pop(sheetContext);
-                      showSolariumTrashActionsSheet(
-                        context: context,
-                        palette: palette,
-                        onRestore: () async {
-                          await widget.controller.restoreTrashItems({
-                            _displayItem.id,
-                          });
-                          if (!mounted) return;
-                          showSolariumToast(
-                            context,
-                            'Restored ${_displayItem.title}',
-                            bottom: 110,
-                          );
-                          Navigator.pop(context);
-                        },
-                        onDeletePermanently: () async {
-                          final albumId = _displayItem.sourceAlbumId ?? '';
-                          final ok = await widget.controller
-                              .permanentlyDeleteMediaItem(
-                                albumId,
-                                _displayItem,
-                              );
-                          if (!mounted) return;
-                          if (!ok) {
-                            showSolariumToast(
-                              context,
-                              'Could not delete ${_displayItem.title}',
-                              bottom: 110,
-                            );
-                            return;
-                          }
-                          _isDismissingRoute = true;
-                          showSolariumToast(
-                            context,
-                            'Deleted ${_displayItem.title} permanently',
-                            bottom: 110,
-                          );
-                          Navigator.pop(context);
-                        },
-                      );
-                    },
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
+  String _formatBytesLabel(int bytes) {
+    if (bytes <= 0) return 'Unknown';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  String _formatFrameRate(double? fps) {
+    if (fps == null || fps <= 0) return 'Unknown';
+    final rounded = fps.roundToDouble();
+    if ((fps - rounded).abs() < 0.05) {
+      return '${rounded.toInt()} fps';
+    }
+    return '${fps.toStringAsFixed(2)} fps';
+  }
+
   Future<void> _showDetails(SolariumPalette palette) async {
-    await showSolariumInfoDialog(
+    final item = _displayItem;
+    final entity = item.assetEntity;
+    final playerValue = _player?.value;
+    final file = await entity?.file;
+    final path = file?.path ?? _videoPath;
+
+    Map<dynamic, dynamic>? nativeMeta;
+    if (path != null && path.isNotEmpty) {
+      try {
+        nativeMeta = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>(
+          'extractVideoMetadata',
+          {'path': path},
+        );
+      } on PlatformException {
+        nativeMeta = null;
+      } on MissingPluginException {
+        nativeMeta = null;
+      }
+    }
+
+    int? fileBytes;
+    if (file != null) {
+      try {
+        if (await file.exists()) {
+          fileBytes = await file.length();
+        }
+      } catch (_) {}
+    }
+
+    final position = playerValue?.position ?? Duration.zero;
+    final durationMs =
+        (playerValue != null && playerValue.duration > Duration.zero)
+        ? playerValue.duration.inMilliseconds
+        : (nativeMeta?['durationMs'] as num?)?.toInt() ??
+              (entity != null && entity.duration > 0
+                  ? entity.duration * 1000
+                  : 0);
+    final duration = Duration(milliseconds: durationMs);
+
+    final isCompleted =
+        duration > Duration.zero &&
+        ((playerValue?.isCompleted ?? false) ||
+            position >= duration - const Duration(seconds: 2));
+    final status = isCompleted
+        ? 'Watched'
+        : position > const Duration(seconds: 1)
+        ? 'In progress'
+        : 'Unwatched';
+
+    final width =
+        (nativeMeta?['width'] as num?)?.toInt() ??
+        ((playerValue?.size.width ?? 0) > 0
+            ? playerValue!.size.width.round()
+            : (entity?.width ?? 0));
+    final height =
+        (nativeMeta?['height'] as num?)?.toInt() ??
+        ((playerValue?.size.height ?? 0) > 0
+            ? playerValue!.size.height.round()
+            : (entity?.height ?? 0));
+    final resolution = (width > 0 && height > 0)
+        ? '$width × $height'
+        : 'Unknown';
+
+    final fps = (nativeMeta?['frameRate'] as num?)?.toDouble();
+    final frameRateLabel = _formatFrameRate(fps);
+
+    final mimeType =
+        (nativeMeta?['mimeType'] as String?) ?? entity?.mimeType ?? '';
+    String ext = '';
+    if (path != null && path.contains('.')) {
+      ext = path.split('.').last.trim().toUpperCase();
+    } else if (item.title.contains('.')) {
+      ext = item.title.split('.').last.trim().toUpperCase();
+    }
+    final typeLabel = ext.isNotEmpty && mimeType.isNotEmpty
+        ? '$ext ($mimeType)'
+        : ext.isNotEmpty
+        ? ext
+        : mimeType.isNotEmpty
+        ? mimeType
+        : 'Unknown';
+
+    final dateLabel = item.dateLabel.isNotEmpty
+        ? item.dateLabel
+        : (entity?.createDateTime != null
+              ? entity!.createDateTime.toLocal().toString().split('.').first
+              : 'Unknown');
+    final sizeLabel = fileBytes != null && fileBytes > 0
+        ? _formatBytesLabel(fileBytes)
+        : (item.sizeLabel.isNotEmpty ? item.sizeLabel : 'Unknown');
+    final lengthLabel = duration > Duration.zero
+        ? _format(duration)
+        : 'Unknown';
+    final pathLabel = (path != null && path.isNotEmpty) ? path : 'Unknown';
+
+    final rows = <(String, String)>[
+      ('Title', item.title.isNotEmpty ? item.title : 'Unknown'),
+      ('Date', dateLabel),
+      ('Played time', _format(position)),
+      ('Status', status),
+      ('Length', lengthLabel),
+      ('Size', sizeLabel),
+      ('Resolution', resolution),
+      ('Frame rate', frameRateLabel),
+      ('Type', typeLabel),
+      ('Path', pathLabel),
+    ];
+
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
       context: context,
-      palette: palette,
-      title: _displayItem.title,
-      message:
-          '${_displayItem.dateLabel}\n${_displayItem.sizeLabel}\n\n'
-          '${_displayItem.assetEntity?.mimeType ?? 'video/*'}',
+      backgroundColor: palette.menuSurface,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: palette.textSecondary,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  'Details',
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: palette.elevated,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: palette.border.withValues(alpha: 0.7),
+                    width: 0.8,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < rows.length; i++) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SizedBox(
+                              width: 104,
+                              child: Text(
+                                rows[i].$1,
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: SelectableText(
+                                rows[i].$2,
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (i < rows.length - 1)
+                        Divider(height: 1, color: palette.divider),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

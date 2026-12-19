@@ -553,7 +553,17 @@ class MediaArtworkTile extends StatelessWidget {
       content = fallback;
     }
 
-    if (showBadges && (item.isVideo || item.isGif)) {
+    final badgeLabel = item.isGif
+        ? 'GIF'
+        : (item.isVideo &&
+                  item.durationLabel != null &&
+                  item.durationLabel!.isNotEmpty &&
+                  item.durationLabel != '0:00' &&
+                  item.durationLabel != '00:00' &&
+                  item.durationLabel != '0:00:00'
+              ? item.durationLabel!
+              : null);
+    if (badgeLabel != null) {
       content = Stack(
         fit: StackFit.expand,
         children: [
@@ -568,7 +578,7 @@ class MediaArtworkTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(5),
               ),
               child: Text(
-                item.isGif ? 'GIF' : (item.durationLabel ?? '0:15'),
+                badgeLabel,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 8,

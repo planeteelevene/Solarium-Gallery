@@ -314,7 +314,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    SolariumStrings.tr('trash'),
+                    SolariumStrings.tx('Trash options'),
                     style: TextStyle(
                       color: palette.textPrimary,
                       fontSize: 18,
@@ -398,6 +398,22 @@ class _SettingsScreenState extends State<SettingsScreen>
                               ),
                             ],
                           ),
+                        ),
+                        Divider(height: 1, color: palette.divider),
+                        _ActionPillSettingsRow(
+                          palette: palette,
+                          icon: Icons.cleaning_services_outlined,
+                          title: 'Clear App Cache',
+                          subtitle: settings.cacheSizeMb > 0
+                              ? 'Free up temp storage and reload thumbnails'
+                              : 'Cache cleared · 0 MB temp files',
+                          buttonLabel: 'Clear',
+                          onPressed: () async {
+                            await ctrl.clearCache();
+                            if (mounted) {
+                              _showSnack('App cache cleared');
+                            }
+                          },
                         ),
                       ],
                     ),
@@ -1558,35 +1574,6 @@ class _SettingsScreenState extends State<SettingsScreen>
               subtitle: settings.appFont,
               onTap: () => _showFontsSheet(ctrl, palette),
             ),
-          if (_matchesQuery('Appearance & Grid', [
-            'Remember Scroll Position',
-            'scroll',
-            'position',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.bookmark_outline_rounded,
-              title: 'Remember Scroll Position',
-              subtitle: settings.rememberScrollPosition
-                  ? 'Restore album, tab, and viewer positions'
-                  : 'Positions are not persisted',
-              value: settings.rememberScrollPosition,
-              onChanged: ctrl.setRememberScrollPosition,
-            ),
-          if (_matchesQuery('Appearance & Grid', [
-            'Show Media Badges',
-            'GIF badges',
-            'video duration',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.label_outline_rounded,
-              title: 'Show Media Badges',
-              subtitle:
-                  SolariumStrings.tx('Display video duration and GIF badges on grid thumbnails'),
-              value: settings.showMediaBadges,
-              onChanged: ctrl.setShowMediaBadges,
-            ),
         ];
 
         final languageRows = <Widget>[
@@ -1744,9 +1731,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                       _StepperCircleButton(
                         icon: Icons.remove_rounded,
                         palette: palette,
-                        onTap: () => ctrl.setVideoSkipSeconds(
-                          settings.videoSkipSeconds - 1,
-                        ),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          ctrl.setVideoSkipSeconds(
+                            settings.videoSkipSeconds - 1,
+                          );
+                        },
                       ),
                       SizedBox(
                         width: 32,
@@ -1763,9 +1753,12 @@ class _SettingsScreenState extends State<SettingsScreen>
                       _StepperCircleButton(
                         icon: Icons.add_rounded,
                         palette: palette,
-                        onTap: () => ctrl.setVideoSkipSeconds(
-                          settings.videoSkipSeconds + 1,
-                        ),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          ctrl.setVideoSkipSeconds(
+                            settings.videoSkipSeconds + 1,
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -2069,6 +2062,7 @@ class _SettingsScreenState extends State<SettingsScreen>
             ),
           if (_matchesQuery('Storage & Trash', [
             'Trash',
+            'Trash options',
             SolariumStrings.tx('Auto-Delete Trash After'),
             'Delete instantly',
             'delete',
@@ -2077,36 +2071,20 @@ class _SettingsScreenState extends State<SettingsScreen>
             '7d',
             '15d',
             '30d',
-          ]))
-            _ChevronSettingsRow(
-              palette: palette,
-              icon: Icons.delete_outline_rounded,
-              title: SolariumStrings.tr('trash'),
-              subtitle: settings.deleteInstantly
-                  ? 'Delete instantly · Auto-delete: ${settings.trashAutoDelete.name}'
-                  : 'Ask before deleting · Auto-delete: ${settings.trashAutoDelete.name}',
-              onTap: () => _showTrashSettingsSheet(ctrl, palette),
-            ),
-          if (_matchesQuery('Storage & Trash', [
             'Clear App Cache',
             'temp storage',
             'thumbnails',
             'clear',
+            'cache',
           ]))
-            _ActionPillSettingsRow(
+            _ChevronSettingsRow(
               palette: palette,
-              icon: Icons.cleaning_services_outlined,
-              title: 'Clear App Cache',
-              subtitle: settings.cacheSizeMb > 0
-                  ? 'Free up temp storage and reload thumbnails'
-                  : 'Cache cleared · 0 MB temp files',
-              buttonLabel: 'Clear',
-              onPressed: () async {
-                await ctrl.clearCache();
-                if (mounted) {
-                  _showSnack('App cache cleared');
-                }
-              },
+              icon: Icons.delete_outline_rounded,
+              title: SolariumStrings.tx('Trash options'),
+              subtitle: settings.deleteInstantly
+                  ? 'Delete instantly · Auto-delete: ${settings.trashAutoDelete.name}'
+                  : 'Ask before deleting · Auto-delete: ${settings.trashAutoDelete.name}',
+              onTap: () => _showTrashSettingsSheet(ctrl, palette),
             ),
         ];
 
@@ -2229,7 +2207,7 @@ class _SettingsScreenState extends State<SettingsScreen>
         final aboutRows = <Widget>[
           if (_matchesQuery('About', [
             'Solarium Gallery',
-            'Version 1.0.0',
+            'Version 1.0.2',
             'features',
           ]))
             InkWell(
@@ -2258,7 +2236,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Version 1.0.0 · Tap to view features',
+                            'Version 1.0.2 · Tap to view features',
                             style: TextStyle(
                               color: palette.textSecondary,
                               fontSize: 11.5,
@@ -3250,7 +3228,10 @@ class _SwitchSettingsRow extends StatelessWidget {
       type: MaterialType.transparency,
       clipBehavior: Clip.hardEdge,
       child: InkWell(
-      onTap: () => onChanged(!value),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onChanged(!value);
+      },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
@@ -3284,7 +3265,10 @@ class _SwitchSettingsRow extends StatelessWidget {
             const SizedBox(width: 10),
             Switch(
               value: value,
-              onChanged: onChanged,
+              onChanged: (next) {
+                HapticFeedback.selectionClick();
+                onChanged(next);
+              },
               activeThumbColor: Colors.white,
               activeTrackColor: palette.switchActiveTrack,
               inactiveThumbColor: palette.textSecondary,
@@ -3358,7 +3342,10 @@ class _ActionPillSettingsRow extends StatelessWidget {
             borderRadius: BorderRadius.circular(20),
             child: InkWell(
               borderRadius: BorderRadius.circular(20),
-              onTap: onPressed,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onPressed();
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,

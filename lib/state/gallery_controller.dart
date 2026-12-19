@@ -145,7 +145,7 @@ class GalleryController extends ChangeNotifier {
 
   AppSettings _settings = const AppSettings();
   AlbumFilter _albumFilter = AlbumFilter.photoAlbums;
-  AlbumSortMode _albumSortMode = AlbumSortMode.custom;
+  AlbumSortMode _albumSortMode = AlbumSortMode.name;
   bool _sortAscending = true;
   List<String> _customAlbumOrderIds = <String>[];
   static const defaultVideoButtonOrder = <String>[
@@ -226,7 +226,7 @@ class GalleryController extends ChangeNotifier {
   }
 
   List<String> _customAlbumOrderPaths = <String>[];
-  int _albumGridColumns = 4;
+  int _albumGridColumns = 3;
   int _exploreGridColumns = 4;
   MainNavTab _activeTab = MainNavTab.albums;
   String _searchQuery = '';
@@ -4475,13 +4475,8 @@ class GalleryController extends ChangeNotifier {
   String get uploadedFontFamily => _uploadedFontFamily;
 
   void setRememberScrollPosition(bool enabled) {
-    _settings = _settings.copyWith(rememberScrollPosition: enabled);
-    _preferences?.setBool('settings.rememberScrollPosition', enabled);
-    if (!enabled) {
-      _tabScrollOffsets.clear();
-      _albumViewMemories.clear();
-      _preferences?.remove('scroll.settings');
-    }
+    _settings = _settings.copyWith(rememberScrollPosition: true);
+    _preferences?.setBool('settings.rememberScrollPosition', true);
     notifyListeners();
   }
 
@@ -4925,7 +4920,7 @@ class GalleryController extends ChangeNotifier {
         materialYouDynamic: map['materialYouDynamic'] as bool?,
         appFont: map['appFont'] as String?,
         customFontName: map['customFontName'] as String?,
-        rememberScrollPosition: map['rememberScrollPosition'] as bool?,
+        rememberScrollPosition: true,
         showHiddenItems: map['showHiddenItems'] as bool?,
         gridColumns: (map['gridColumns'] as num?)?.toInt().clamp(1, 32),
         showMediaBadges: map['showMediaBadges'] as bool?,
@@ -5166,7 +5161,7 @@ class GalleryController extends ChangeNotifier {
     final savedSortMode = prefs.getString('albums.sortMode');
     _albumSortMode = AlbumSortMode.values.firstWhere(
       (mode) => mode.name == savedSortMode,
-      orElse: () => AlbumSortMode.custom,
+      orElse: () => AlbumSortMode.name,
     );
     _sortAscending = prefs.getBool('albums.sortAscending') ?? true;
     _customAlbumOrderIds =
@@ -5372,10 +5367,9 @@ class GalleryController extends ChangeNotifier {
     _settings = _settings.copyWith(
       surfaceGreyColor: savedGreyInt != null ? Color(savedGreyInt) : null,
       appLanguage: savedLang,
-      rememberScrollPosition:
-          prefs.getBool('settings.rememberScrollPosition') ?? true,
+      rememberScrollPosition: true,
       showHiddenItems: prefs.getBool('settings.showHiddenItems') ?? false,
-      gridColumns: (prefs.getInt('settings.gridColumns') ?? 9).clamp(1, 32),
+      gridColumns: (prefs.getInt('settings.gridColumns') ?? 7).clamp(1, 32),
       accentColor: prefs.getInt('settings.accentColor') == null
           ? null
           : Color(prefs.getInt('settings.accentColor')!),
@@ -5412,7 +5406,7 @@ class GalleryController extends ChangeNotifier {
         1,
         10,
       ),
-      albumMosaicMode: prefs.getBool('settings.albumMosaicMode') ?? true,
+      albumMosaicMode: prefs.getBool('settings.albumMosaicMode') ?? false,
       navigationOrder: navigationOrder,
     );
     SolariumStrings.setActive(
@@ -5424,7 +5418,7 @@ class GalleryController extends ChangeNotifier {
       (value) => value.name == savedActiveTab,
       orElse: () => MainNavTab.albums,
     );
-    _albumGridColumns = (prefs.getInt('layout.albumColumns') ?? 4).clamp(1, 10);
+    _albumGridColumns = (prefs.getInt('layout.albumColumns') ?? 3).clamp(1, 10);
     _exploreGridColumns = (prefs.getInt('layout.exploreColumns') ?? 4).clamp(
       1,
       10,

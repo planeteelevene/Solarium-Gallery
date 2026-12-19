@@ -2783,7 +2783,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             child: MediaArtworkTile(
                               item: item,
                               borderRadius: 10,
-                              showBadges: ctrl.settings.showMediaBadges,
+                              showBadges: true,
                               thumbnailSize: 128,
                             ),
                           );
@@ -3385,7 +3385,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                           children: [
                             MediaArtworkTile(
                               item: item,
-                              showBadges: ctrl.settings.showMediaBadges,
+                              showBadges: true,
                               thumbnailSize: 180,
                             ),
                             if (_trashSelectionMode)
@@ -3693,8 +3693,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                       MediaArtworkTile(
                                         item: item,
                                         borderRadius: 10,
-                                        showBadges:
-                                            ctrl.settings.showMediaBadges,
+                                        showBadges: true,
                                       ),
                                       if (_favSelectionMode)
                                         IgnorePointer(
@@ -3812,7 +3811,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             MediaArtworkTile(
                               item: item,
                               borderRadius: 10,
-                              showBadges: ctrl.settings.showMediaBadges,
+                              showBadges: true,
                             ),
                             Positioned(
                               top: 4,
@@ -4173,7 +4172,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                         children: [
                           MediaArtworkTile(
                             item: item,
-                            showBadges: ctrl.settings.showMediaBadges,
+                            showBadges: true,
                             thumbnailSize: 260,
                           ),
                           if (_exploreSelectionMode)

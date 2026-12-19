@@ -14,6 +14,8 @@ import android.provider.MediaStore
 import android.util.Size
 import android.media.MediaScannerConnection
 import android.media.AudioManager
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -362,6 +364,13 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread { result.success(bytes) }
                         }
                     }
+                    "extractVideoMetadata" -> {
+                        val path = call.argument<String>("path")
+                        frameExecutor.execute {
+                            val meta = extractVideoMetadata(path)
+                            runOnUiThread { result.success(meta) }
+                        }
+                    }
                     "setScreenBrightness" -> {
                         val value = (call.argument<Double>("value") ?: 1.0).coerceIn(0.05, 1.0)
                         val attributes = window.attributes
@@ -532,6 +541,85 @@ class MainActivity : FlutterActivity() {
         } finally {
             retriever.release()
         }
+    }
+
+    private fun extractVideoMetadata(path: String?): Map<String, Any?>? {
+        if (path.isNullOrBlank()) return null
+        val result = mutableMapOf<String, Any?>()
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(path)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (width != null && height != null) {
+                if (rotation == 90 || rotation == 270) {
+                    result["width"] = height
+                    result["height"] = width
+                } else {
+                    result["width"] = width
+                    result["height"] = height
+                }
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let {
+                result["durationMs"] = it
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)?.let {
+                result["mimeType"] = it
+            }
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toDoubleOrNull()?.let {
+                if (it > 0.0) result["frameRate"] = it
+            }
+        } catch (_: Exception) {
+            // Fall through to MediaExtractor for any missing fields.
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {}
+        }
+
+        if (result["frameRate"] == null || result["width"] == null || result["mimeType"] == null) {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(path)
+                for (i in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(i)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("video/")) {
+                        if (result["mimeType"] == null) {
+                            result["mimeType"] = mime
+                        }
+                        if (result["frameRate"] == null && format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            val fps = try {
+                                format.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble()
+                            } catch (_: Exception) {
+                                try {
+                                    format.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble()
+                                } catch (_: Exception) {
+                                    0.0
+                                }
+                            }
+                            if (fps > 0.0) result["frameRate"] = fps
+                        }
+                        if (result["width"] == null && format.containsKey(MediaFormat.KEY_WIDTH)) {
+                            result["width"] = format.getInteger(MediaFormat.KEY_WIDTH)
+                        }
+                        if (result["height"] == null && format.containsKey(MediaFormat.KEY_HEIGHT)) {
+                            result["height"] = format.getInteger(MediaFormat.KEY_HEIGHT)
+                        }
+                        break
+                    }
+                }
+            } catch (_: Exception) {
+                // Return whatever metadata we already gathered.
+            } finally {
+                try {
+                    extractor.release()
+                } catch (_: Exception) {}
+            }
+        }
+
+        return result
     }
 
     override fun onPictureInPictureModeChanged(

@@ -434,7 +434,7 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                SolariumStrings.tx('Grid Columns'),
+                                SolariumStrings.tx('Media grid column'),
                                 style: TextStyle(
                                   color: palette.textPrimary,
                                   fontSize: 15,
@@ -458,8 +458,10 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                           shape: const CircleBorder(),
                           child: InkWell(
                             customBorder: const CircleBorder(),
-                            onTap: () =>
-                                ctrl.setGridColumns(settings.gridColumns - 1),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              ctrl.setGridColumns(settings.gridColumns - 1);
+                            },
                             child: SizedBox(
                               width: 32,
                               height: 32,
@@ -488,8 +490,10 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                           shape: const CircleBorder(),
                           child: InkWell(
                             customBorder: const CircleBorder(),
-                            onTap: () =>
-                                ctrl.setGridColumns(settings.gridColumns + 1),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              ctrl.setGridColumns(settings.gridColumns + 1);
+                            },
                             child: SizedBox(
                               width: 32,
                               height: 32,
@@ -510,6 +514,128 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                       max: 12,
                       palette: palette,
                       onChanged: ctrl.setGridColumns,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: outerCard,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: palette.border.withValues(alpha: 0.7),
+                    width: 0.8,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 40,
+                          decoration: BoxDecoration(
+                            color: innerTile,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            Icons.photo_library_outlined,
+                            color: palette.accentSoftText,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                SolariumStrings.tx('Album grid column'),
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${ctrl.albumGridColumns} columns · synced with album grid',
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Material(
+                          color: palette.accentPill,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              ctrl.setAlbumGridColumns(
+                                ctrl.albumGridColumns - 1,
+                              );
+                            },
+                            child: SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: Icon(
+                                Icons.remove_rounded,
+                                size: 18,
+                                color: palette.accentPillText,
+                              ),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 28,
+                          child: Text(
+                            '${ctrl.albumGridColumns}',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        Material(
+                          color: palette.accentPill,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              ctrl.setAlbumGridColumns(
+                                ctrl.albumGridColumns + 1,
+                              );
+                            },
+                            child: SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: Icon(
+                                Icons.add_rounded,
+                                size: 18,
+                                color: palette.accentPillText,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ExpressiveColumnsSlider(
+                      value: ctrl.albumGridColumns,
+                      min: 1,
+                      max: 10,
+                      palette: palette,
+                      onChanged: ctrl.setAlbumGridColumns,
                     ),
                   ],
                 ),
@@ -923,7 +1049,12 @@ class _ThemeOptionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(22),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: enabled ? () => onChanged(!value) : null,
+          onTap: enabled
+              ? () {
+                  HapticFeedback.selectionClick();
+                  onChanged(!value);
+                }
+              : null,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             decoration: BoxDecoration(
@@ -972,7 +1103,12 @@ class _ThemeOptionCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Switch(
                   value: value,
-                  onChanged: enabled ? onChanged : null,
+                  onChanged: enabled
+                      ? (next) {
+                          HapticFeedback.selectionClick();
+                          onChanged(next);
+                        }
+                      : null,
                   activeThumbColor: Colors.white,
                   activeTrackColor: palette.switchActiveTrack,
                   inactiveThumbColor: palette.textSecondary,
