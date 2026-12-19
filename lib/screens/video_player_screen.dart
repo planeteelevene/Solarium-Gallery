@@ -43,7 +43,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   bool _locked = false;
   bool _loop = true;
   bool _backgroundPlay = false;
-  bool _portraitLock = false;
+  bool _rotationLocked = false;
   bool _wasPlayingBeforeBackground = false;
   final ValueNotifier<double> _hudValue = ValueNotifier(0.0);
   final ValueNotifier<bool> _showHud = ValueNotifier(false);
@@ -119,6 +119,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _nativeChannel.setMethodCallHandler(_handleNativeMethodCall);
     widget.controller.addListener(_onControllerChanged);
     _backgroundPlay = widget.controller.isBackgroundPlayEnabled;
+    unawaited(_enableDynamicRotation());
     unawaited(_initialize());
   }
 
@@ -360,7 +361,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _dismissResetController.dispose();
     _nativeChannel.setMethodCallHandler(null);
     widget.controller.removeListener(_onControllerChanged);
-    SystemChrome.setPreferredOrientations(const [DeviceOrientation.portraitUp]);
+    unawaited(_restoreAppOrientation());
     if (!_backgroundPlay &&
         !widget.controller.isBackgroundPlayEnabled &&
         widget.controller.activeVideoController != null &&
@@ -474,9 +475,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           _isDismissingRoute = true;
           if (stopOnDismiss) _player = null;
         });
-        SystemChrome.setPreferredOrientations(const [
-          DeviceOrientation.portraitUp,
-        ]);
+        unawaited(_restoreAppOrientation());
         Navigator.of(context).pop();
       } else if (offset != Offset.zero) {
         _dismissResetFrom = offset;
@@ -679,16 +678,63 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     }
   }
 
-  Future<void> _toggleOrientation() async {
-    setState(() => _portraitLock = !_portraitLock);
+  Future<void> _setNativeOrientation(String mode) async {
+    try {
+      await _nativeChannel.invokeMethod<bool>('setScreenOrientation', {
+        'mode': mode,
+      });
+    } on PlatformException {
+      // SystemChrome fallback below still applies on unsupported platforms.
+    } on MissingPluginException {
+      // Ignore in widget tests or non-Android hosts without the channel handler.
+    }
+  }
+
+  Future<void> _enableDynamicRotation() async {
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    await _setNativeOrientation('full_sensor');
+  }
+
+  Future<void> _lockCurrentOrientation() async {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
     await SystemChrome.setPreferredOrientations(
-      _portraitLock
+      isLandscape
           ? const [
               DeviceOrientation.landscapeLeft,
               DeviceOrientation.landscapeRight,
             ]
           : const [DeviceOrientation.portraitUp],
     );
+    await _setNativeOrientation('lock_current');
+  }
+
+  Future<void> _restoreAppOrientation() async {
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+    ]);
+    await _setNativeOrientation('portrait');
+  }
+
+  Future<void> _toggleOrientation() async {
+    final lock = !_rotationLocked;
+    setState(() => _rotationLocked = lock);
+    _hudIcon.value = lock
+        ? Icons.screen_lock_rotation_rounded
+        : Icons.screen_rotation_rounded;
+    _hudLabel.value = lock ? 'Rotation locked' : 'Auto-rotate';
+    _showHud.value = true;
+    _scheduleHudDismiss();
+    if (lock) {
+      await _lockCurrentOrientation();
+    } else {
+      await _enableDynamicRotation();
+    }
   }
 
   Future<void> _enterPictureInPicture() async {
@@ -1101,9 +1147,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
           } else {
             _isDismissingRoute = true;
           }
-          SystemChrome.setPreferredOrientations(const [
-            DeviceOrientation.portraitUp,
-          ]);
+          unawaited(_restoreAppOrientation());
         }
       },
       child: ValueListenableBuilder<Offset>(
@@ -1669,8 +1713,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       ),
       'rotate': (i, n) => _VideoPill(
         label: 'Rotate',
-        icon: Icons.screen_rotation_rounded,
-        active: _portraitLock,
+        icon: _rotationLocked
+            ? Icons.screen_lock_rotation_rounded
+            : Icons.screen_rotation_rounded,
+        active: _rotationLocked,
         onTap: _toggleOrientation,
         segmentIndex: i,
         segmentCount: n,
@@ -1737,9 +1783,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
             _isDismissingRoute = true;
             if (stopOnDismiss) _player = null;
           });
-          SystemChrome.setPreferredOrientations(const [
-            DeviceOrientation.portraitUp,
-          ]);
+          unawaited(_restoreAppOrientation());
           Navigator.of(context).pop();
         },
         segmentIndex: i,

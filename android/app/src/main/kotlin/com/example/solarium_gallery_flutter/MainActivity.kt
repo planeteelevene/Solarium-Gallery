@@ -7,6 +7,7 @@ import android.app.RemoteAction
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.CancellationSignal
 import android.provider.MediaStore
@@ -331,6 +332,21 @@ class MainActivity : FlutterActivity() {
                     }
                     "updatePipPlaybackState" -> {
                         updatePipActions(call.argument<Boolean>("isPlaying") ?: false)
+                        result.success(true)
+                    }
+                    "setScreenOrientation" -> {
+                        val mode = call.argument<String>("mode") ?: "unspecified"
+                        runOnUiThread {
+                            requestedOrientation = when (mode) {
+                                "full_sensor" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                                "user" -> ActivityInfo.SCREEN_ORIENTATION_USER
+                                "lock_current" -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                "landscape_left" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                                "landscape_right" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            }
+                        }
                         result.success(true)
                     }
                     "setBackgroundPlayback" -> {
