@@ -186,13 +186,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _mediaFilter = widget.ignoreGlobalFilter
-        ? _DetailMediaFilter.all
-        : switch (widget.controller.albumFilter) {
-            AlbumFilter.photoAlbums => _DetailMediaFilter.photos,
-            AlbumFilter.videoAlbums => _DetailMediaFilter.videos,
-            AlbumFilter.all => _DetailMediaFilter.all,
-          };
+    // Always open leaf albums showing all media types so a sticky main-tab
+    // Photos/Videos filter never hides GIFs (e.g. inside Download).
+    _mediaFilter = _DetailMediaFilter.all;
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final memory = widget.controller.getAlbumViewMemory(widget.albumId);
@@ -559,14 +555,25 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         items = items.where((m) => m.isVideo);
         break;
       case _DetailMediaFilter.gifs:
-        items = items.where(
-          (m) => m.isGif || m.title.toLowerCase().endsWith('.gif'),
-        );
+        items = items.where((m) {
+          final lower = m.title.toLowerCase();
+          final mime = (m.assetEntity?.mimeType ?? '').toLowerCase();
+          return m.isGif ||
+              mime.contains('gif') ||
+              mime.contains('apng') ||
+              lower.endsWith('.gif') ||
+              lower.endsWith('.apng');
+        });
         break;
       case _DetailMediaFilter.raw:
         items = items.where((m) {
           final lower = m.title.toLowerCase();
-          return _rawExtensions.any(lower.endsWith);
+          final mime = (m.assetEntity?.mimeType ?? '').toLowerCase();
+          return _rawExtensions.any(lower.endsWith) ||
+              lower.endsWith('.cr3') ||
+              lower.endsWith('.jxl') ||
+              mime.contains('dng') ||
+              mime.contains('raw');
         });
         break;
       case _DetailMediaFilter.screenshots:
@@ -2117,12 +2124,47 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                 SliverFillRemaining(
                                   hasScrollBody: false,
                                   child: Center(
-                                    child: Text(
-                                      SolariumStrings.tx('No media items match this filter'),
-                                      style: TextStyle(
-                                        color: palette.textSecondary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          SolariumStrings.tx(
+                                            'No media items match this filter',
+                                          ),
+                                          style: TextStyle(
+                                            color: palette.textSecondary,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        if (_mediaFilter !=
+                                                _DetailMediaFilter.all ||
+                                            _orientation !=
+                                                _DetailOrientation.any ||
+                                            _sizeFilter !=
+                                                _DetailSizeFilter.any ||
+                                            _searchQuery.isNotEmpty) ...[
+                                          const SizedBox(height: 12),
+                                          FilledButton.tonal(
+                                            onPressed: () {
+                                              setState(() {
+                                                _mediaFilter =
+                                                    _DetailMediaFilter.all;
+                                                _orientation =
+                                                    _DetailOrientation.any;
+                                                _sizeFilter =
+                                                    _DetailSizeFilter.any;
+                                                _searchQuery = '';
+                                                _searchController.clear();
+                                              });
+                                            },
+                                            child: Text(
+                                              SolariumStrings.tx(
+                                                'Clear filters',
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
                                 )

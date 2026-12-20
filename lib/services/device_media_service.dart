@@ -443,7 +443,9 @@ class PhotoManagerMediaService implements DeviceMediaService {
       final rel = (asset.relativePath ?? '').toLowerCase();
       final isGif =
           mime.contains('gif') ||
+          mime.contains('apng') ||
           title.toLowerCase().endsWith('.gif') ||
+          title.toLowerCase().endsWith('.apng') ||
           (asset.type == AssetType.image &&
               (rel.endsWith('/gifs/') || rel == 'gifs/'));
       final isVideo = asset.type == AssetType.video;
@@ -1401,14 +1403,25 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
           )
         : (widget.placeholder ?? const ColoredBox(color: Color(0xFF141416)));
     if (widget.animated && _animatedGifPath != null) {
+      final animPath = _animatedGifPath!;
       return Image.file(
-        File(_animatedGifPath!),
+        File(animPath),
         fit: widget.fit,
         width: double.infinity,
         height: double.infinity,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
-        errorBuilder: (_, _, _) => fallback,
+        errorBuilder: (_, _, _) => Center(
+          child: FilledButton.tonalIcon(
+            onPressed: () {
+              const MethodChannel('solarium/device_storage')
+                  .invokeMethod<bool>('openWithExternal', {'path': animPath})
+                  .catchError((_) => false);
+            },
+            icon: const Icon(Icons.open_in_new_rounded, size: 18),
+            label: const Text('Open with...'),
+          ),
+        ),
       );
     }
     final path = _filePath ?? _previewPath;

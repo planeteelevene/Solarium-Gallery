@@ -183,7 +183,25 @@ class MainActivity : FlutterFragmentActivity() {
                                         File(root, "Pictures"),
                                         File(root, "DCIM"),
                                     )
-                                    val gifPaths = LinkedHashSet<String>()
+                                    val gifPaths = LinkedHashMap<String, String>()
+                                    val supportedExt = mapOf(
+                                        "gif" to "image/gif",
+                                        "webp" to "image/webp",
+                                        "apng" to "image/apng",
+                                        "avif" to "image/avif",
+                                        "heic" to "image/heic",
+                                        "heif" to "image/heif",
+                                        "jxl" to "image/jxl",
+                                        "dng" to "image/x-adobe-dng",
+                                        "raw" to "image/x-raw",
+                                        "cr2" to "image/x-canon-cr2",
+                                        "cr3" to "image/x-canon-cr3",
+                                        "nef" to "image/x-nikon-nef",
+                                        "arw" to "image/x-sony-arw",
+                                        "orf" to "image/x-olympus-orf",
+                                        "rw2" to "image/x-panasonic-rw2",
+                                        "raf" to "image/x-fuji-raf",
+                                    )
                                     fun collectGifs(dir: File, depth: Int) {
                                         if (depth > 2 || !dir.exists() || !dir.isDirectory) return
                                         val name = dir.name
@@ -192,11 +210,14 @@ class MainActivity : FlutterFragmentActivity() {
                                         for (f in children) {
                                             if (f.isDirectory) {
                                                 collectGifs(f, depth + 1)
-                                            } else if (f.isFile && f.extension.equals("gif", ignoreCase = true)) {
-                                                if (f.length() > 0L) {
-                                                    gifPaths.add(f.absolutePath)
-                                                } else {
-                                                    skippedCount++
+                                            } else if (f.isFile) {
+                                                val mime = supportedExt[f.extension.lowercase()]
+                                                if (mime != null) {
+                                                    if (f.length() > 0L) {
+                                                        gifPaths[f.absolutePath] = mime
+                                                    } else {
+                                                        skippedCount++
+                                                    }
                                                 }
                                             }
                                         }
@@ -205,8 +226,8 @@ class MainActivity : FlutterFragmentActivity() {
                                         collectGifs(dir, 0)
                                     }
                                     if (gifPaths.isNotEmpty()) {
-                                        val paths = gifPaths.toTypedArray()
-                                        val mimes = Array(paths.size) { "image/gif" }
+                                        val paths = gifPaths.keys.toTypedArray()
+                                        val mimes = gifPaths.values.toTypedArray()
                                         val latch = java.util.concurrent.CountDownLatch(paths.size)
                                         MediaScannerConnection.scanFile(
                                             this,
@@ -385,6 +406,10 @@ class MainActivity : FlutterFragmentActivity() {
                         val paths = call.argument<List<String>>("paths") ?: emptyList()
                         shareFiles(paths)
                         result.success(true)
+                    }
+                    "openWithExternal" -> {
+                        val path = call.argument<String>("path")
+                        result.success(openWithExternal(path))
                     }
                     "useAs" -> {
                         val path = call.argument<String>("path")
@@ -1769,6 +1794,24 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         startActivity(Intent.createChooser(intent, "Share via"))
+    }
+
+    private fun openWithExternal(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val file = File(path)
+        if (!file.exists()) return false
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val mime = contentResolver.getType(uri) ?: "*/*"
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Open with"))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun useAs(path: String?): Boolean {
