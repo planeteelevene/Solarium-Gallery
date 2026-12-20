@@ -72,11 +72,13 @@ class AlbumDetailScreen extends StatefulWidget {
     required this.controller,
     required this.albumId,
     this.cachedCoverPath,
+    this.ignoreGlobalFilter = false,
   });
 
   final GalleryController controller;
   final String albumId;
   final String? cachedCoverPath;
+  final bool ignoreGlobalFilter;
 
   @override
   State<AlbumDetailScreen> createState() => _AlbumDetailScreenState();
@@ -182,11 +184,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   @override
   void initState() {
     super.initState();
-    _mediaFilter = switch (widget.controller.albumFilter) {
-      AlbumFilter.photoAlbums => _DetailMediaFilter.photos,
-      AlbumFilter.videoAlbums => _DetailMediaFilter.videos,
-      AlbumFilter.all => _DetailMediaFilter.all,
-    };
+    _mediaFilter = widget.ignoreGlobalFilter
+        ? _DetailMediaFilter.all
+        : switch (widget.controller.albumFilter) {
+            AlbumFilter.photoAlbums => _DetailMediaFilter.photos,
+            AlbumFilter.videoAlbums => _DetailMediaFilter.videos,
+            AlbumFilter.all => _DetailMediaFilter.all,
+          };
     _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final memory = widget.controller.getAlbumViewMemory(widget.albumId);

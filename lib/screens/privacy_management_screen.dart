@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,7 @@ import '../models/gallery_models.dart';
 import '../services/device_media_service.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
+import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
 
 class VaultScreen extends StatelessWidget {
@@ -90,6 +93,16 @@ class _HiddenAlbumsScreenState extends State<HiddenAlbumsScreen> {
     return _PrivacyScaffold(
       title: 'Hidden Albums',
       palette: palette,
+      actions: [
+        IconButton(
+          tooltip: 'Choose album to hide',
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            _showHideAlbumPicker(context, widget.controller, palette);
+          },
+          icon: const Icon(Icons.add_rounded),
+        ),
+      ],
       child: ListenableBuilder(
         listenable: widget.controller,
         builder: (context, _) {
@@ -506,99 +519,547 @@ class _PillButton extends StatelessWidget {
   }
 }
 
+Future<void> _showHideAlbumPicker(
+  BuildContext context,
+  GalleryController controller,
+  SolariumPalette palette,
+) async {
+  final searchController = TextEditingController();
+  var query = '';
+  final selectedIds = <String>{};
+
+  await showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: palette.menuSurface,
+    clipBehavior: Clip.antiAlias,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+    ),
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext, setSheetState) {
+        return ListenableBuilder(
+          listenable: controller,
+          builder: (sheetContext, _) {
+            final allCandidates = controller.visibleAlbums
+                .where((a) => !a.isHidden && !a.isGroup)
+                .toList()
+              ..sort(
+                (a, b) =>
+                    a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+              );
+            final q = query.trim().toLowerCase();
+            final candidates = q.isEmpty
+                ? allCandidates
+                : allCandidates
+                      .where((a) => a.title.toLowerCase().contains(q))
+                      .toList();
+
+            return SafeArea(
+              top: false,
+              child: SizedBox(
+                height: MediaQuery.sizeOf(sheetContext).height * 0.78,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: palette.textSecondary.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              selectedIds.isEmpty
+                                  ? 'Choose albums to hide'
+                                  : '${selectedIds.length} selected',
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          if (selectedIds.isNotEmpty)
+                            TextButton(
+                              onPressed: () =>
+                                  setSheetState(selectedIds.clear),
+                              child: Text(
+                                'Clear',
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(sheetContext),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: TextField(
+                        controller: searchController,
+                        onChanged: (v) => setSheetState(() => query = v),
+                        style: TextStyle(color: palette.textPrimary),
+                        decoration: InputDecoration(
+                          hintText: 'Search albums...',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          isDense: true,
+                          suffixIcon: query.isEmpty
+                              ? null
+                              : IconButton(
+                                  onPressed: () {
+                                    searchController.clear();
+                                    setSheetState(() => query = '');
+                                  },
+                                  icon: const Icon(Icons.clear_rounded),
+                                ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: candidates.isEmpty
+                          ? _PrivacyEmptyState(
+                              palette: palette,
+                              icon: Icons.visibility_off_rounded,
+                              title: q.isEmpty
+                                  ? 'No albums available'
+                                  : 'No matching albums',
+                              subtitle: q.isEmpty
+                                  ? 'All albums are already hidden.'
+                                  : 'Try a different album name.',
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                              itemCount: candidates.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final album = candidates[index];
+                                final isSelected = selectedIds.contains(
+                                  album.id,
+                                );
+                                return ListTile(
+                                  tileColor: isSelected
+                                      ? palette.accentPill.withValues(
+                                          alpha: 0.25,
+                                        )
+                                      : palette.elevated,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    side: BorderSide(
+                                      color: isSelected
+                                          ? palette.accentSoftText
+                                          : Colors.transparent,
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                  leading: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: SizedBox(
+                                      width: 44,
+                                      height: 44,
+                                      child: album.coverAsset == null
+                                          ? Icon(
+                                              Icons.folder_rounded,
+                                              color: palette.textSecondary,
+                                            )
+                                          : DeviceAssetThumbnail(
+                                              asset: album.coverAsset!,
+                                              size: 96,
+                                              fit: BoxFit.cover,
+                                            ),
+                                    ),
+                                  ),
+                                  title: Text(
+                                    album.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    '${album.displayItemCount} item${album.displayItemCount == 1 ? '' : 's'}',
+                                    style: TextStyle(
+                                      color: palette.textSecondary,
+                                    ),
+                                  ),
+                                  trailing: Icon(
+                                    isSelected
+                                        ? Icons.check_circle_rounded
+                                        : Icons.circle_outlined,
+                                    color: isSelected
+                                        ? palette.accentSoftText
+                                        : palette.textSecondary,
+                                  ),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setSheetState(() {
+                                      if (!selectedIds.add(album.id)) {
+                                        selectedIds.remove(album.id);
+                                      }
+                                    });
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.accentPill,
+                            foregroundColor: palette.accentPillText,
+                            disabledBackgroundColor: palette.pill,
+                            disabledForegroundColor: palette.textSecondary,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            elevation: 0,
+                          ),
+                          onPressed: selectedIds.isEmpty
+                              ? null
+                              : () async {
+                                  HapticFeedback.lightImpact();
+                                  final count = selectedIds.length;
+                                  for (final id in selectedIds.toList()) {
+                                    await controller.hideAlbum(id);
+                                  }
+                                  if (sheetContext.mounted) {
+                                    Navigator.pop(sheetContext);
+                                  }
+                                  if (context.mounted) {
+                                    _showToast(
+                                      context,
+                                      'Hidden $count album${count == 1 ? '' : 's'}',
+                                    );
+                                  }
+                                },
+                          child: Text(
+                            selectedIds.isEmpty
+                                ? 'Select albums to hide'
+                                : 'Hide ${selectedIds.length} album${selectedIds.length == 1 ? '' : 's'}',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ),
+  );
+  searchController.dispose();
+}
+
 Future<void> _showFolderPicker(
   BuildContext context,
   GalleryController controller,
   SolariumPalette palette,
 ) async {
-  final candidates = controller.discoveredDirectories
-      .where((directory) => !directory.isExcluded)
-      .toList();
+  var startedScan = false;
+  var isScanning = controller.discoveredDirectories.isEmpty;
+  final searchController = TextEditingController();
+  var query = '';
+  final selectedPaths = <String>{};
+
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: Colors.black,
+    backgroundColor: palette.menuSurface,
+    clipBehavior: Clip.antiAlias,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
-    builder: (sheetContext) => SafeArea(
-      child: SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * 0.72,
-        child: Column(
-          children: [
-            const SizedBox(height: 10),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: palette.textSecondary,
-                borderRadius: BorderRadius.circular(99),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 12, 8),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Choose a folder to exclude',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (sheetContext, setSheetState) {
+        if (!startedScan) {
+          startedScan = true;
+          unawaited(
+            controller.discoverDeviceDirectories().whenComplete(() {
+              isScanning = false;
+              if (sheetContext.mounted) {
+                setSheetState(() {});
+              }
+            }),
+          );
+        }
+
+        return ListenableBuilder(
+          listenable: controller,
+          builder: (sheetContext, _) {
+            final byPath = <String, DiscoveredDirectory>{};
+            for (final dir in controller.discoveredDirectories) {
+              if (!dir.isExcluded && dir.path.isNotEmpty) {
+                byPath[dir.path.toLowerCase()] = dir;
+              }
+            }
+            final excludedPaths = controller.excludedDirectories
+                .map((e) => e.path.toLowerCase())
+                .toSet();
+            for (final album in controller.visibleAlbums) {
+              if (album.isGroup) continue;
+              final rel = album.relativePath?.trim();
+              if (rel == null || rel.isEmpty) continue;
+              final normalized = rel.startsWith('/')
+                  ? rel
+                  : '/storage/emulated/0/$rel';
+              final clean = normalized.endsWith('/')
+                  ? normalized.substring(0, normalized.length - 1)
+                  : normalized;
+              final key = clean.toLowerCase();
+              if (!byPath.containsKey(key) && !excludedPaths.contains(key)) {
+                byPath[key] = DiscoveredDirectory(
+                  name: album.title,
+                  path: clean,
+                  mediaCount: album.displayItemCount,
+                );
+              }
+            }
+            final allCandidates = byPath.values.toList()
+              ..sort(
+                (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+              );
+            final q = query.trim().toLowerCase();
+            final candidates = q.isEmpty
+                ? allCandidates
+                : allCandidates
+                      .where(
+                        (f) =>
+                            f.name.toLowerCase().contains(q) ||
+                            f.path.toLowerCase().contains(q),
+                      )
+                      .toList();
+
+            return SafeArea(
+              top: false,
+              child: SizedBox(
+                height: MediaQuery.sizeOf(sheetContext).height * 0.78,
+                child: Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: palette.textSecondary.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(99),
                       ),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(sheetContext),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: candidates.isEmpty
-                  ? _PrivacyEmptyState(
-                      palette: palette,
-                      icon: Icons.folder_open_rounded,
-                      title: 'No folders available',
-                      subtitle: 'Refresh media access to discover folders.',
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      itemCount: candidates.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final folder = candidates[index];
-                        return ListTile(
-                          tileColor: palette.card,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Choose folders to exclude',
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontSize: 17.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
                           ),
-                          leading: const Icon(Icons.folder_rounded),
-                          title: Text(folder.name),
-                          subtitle: Text(folder.path),
-                          trailing: const Icon(Icons.add_rounded),
-                          onTap: () async {
-                            HapticFeedback.lightImpact();
-                            await controller.toggleDirectoryExcluded(
-                              folder.path,
-                            );
-                            if (sheetContext.mounted)
-                              Navigator.pop(sheetContext);
-                            if (context.mounted) {
-                              _showToast(context, '${folder.name} excluded');
-                            }
-                          },
-                        );
-                      },
+                          IconButton(
+                            onPressed: () => Navigator.pop(sheetContext),
+                            icon: const Icon(Icons.close_rounded),
+                          ),
+                        ],
+                      ),
                     ),
-            ),
-          ],
-        ),
-      ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: TextField(
+                        controller: searchController,
+                        onChanged: (v) => setSheetState(() => query = v),
+                        style: TextStyle(color: palette.textPrimary),
+                        decoration: InputDecoration(
+                          hintText: 'Search folders...',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          isDense: true,
+                          suffixIcon: query.isEmpty
+                              ? null
+                              : IconButton(
+                                  onPressed: () {
+                                    searchController.clear();
+                                    setSheetState(() => query = '');
+                                  },
+                                  icon: const Icon(Icons.clear_rounded),
+                                ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: allCandidates.isEmpty && isScanning
+                          ? Center(
+                              child: SolariumExpressiveLoader(
+                                color: palette.textPrimary,
+                                size: 48,
+                                contained: true,
+                                config: const SolariumLoaderConfig(
+                                  showTrackRing: true,
+                                ),
+                              ),
+                            )
+                          : candidates.isEmpty
+                          ? _PrivacyEmptyState(
+                              palette: palette,
+                              icon: Icons.folder_open_rounded,
+                              title: q.isEmpty
+                                  ? 'No folders available'
+                                  : 'No matching folders',
+                              subtitle: q.isEmpty
+                                  ? 'All discovered folders are already excluded.'
+                                  : 'Try a different folder name.',
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                              itemCount: candidates.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final folder = candidates[index];
+                                final isSelected = selectedPaths.contains(
+                                  folder.path,
+                                );
+                                return ListTile(
+                                  tileColor: isSelected
+                                      ? palette.accentPill.withValues(
+                                          alpha: 0.25,
+                                        )
+                                      : palette.elevated,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    side: BorderSide(
+                                      color: isSelected
+                                          ? palette.accentSoftText
+                                          : Colors.transparent,
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                  leading: Icon(
+                                    Icons.folder_rounded,
+                                    color: isSelected
+                                        ? palette.accentSoftText
+                                        : palette.textSecondary,
+                                  ),
+                                  title: Text(
+                                    folder.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    folder.mediaCount > 0
+                                        ? '${folder.path} · ${folder.mediaCount} items'
+                                        : folder.path,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.textSecondary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  trailing: Icon(
+                                    isSelected
+                                        ? Icons.check_circle_rounded
+                                        : Icons.circle_outlined,
+                                    color: isSelected
+                                        ? palette.accentSoftText
+                                        : palette.textSecondary,
+                                  ),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setSheetState(() {
+                                      if (!selectedPaths.add(folder.path)) {
+                                        selectedPaths.remove(folder.path);
+                                      }
+                                    });
+                                  },
+                                );
+                              },
+                            ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: palette.accentPill,
+                            foregroundColor: palette.accentPillText,
+                            disabledBackgroundColor: palette.pill,
+                            disabledForegroundColor: palette.textSecondary,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            elevation: 0,
+                          ),
+                          onPressed: selectedPaths.isEmpty
+                              ? null
+                              : () async {
+                                  HapticFeedback.lightImpact();
+                                  final count = selectedPaths.length;
+                                  for (final path in selectedPaths.toList()) {
+                                    await controller.toggleDirectoryExcluded(
+                                      path,
+                                    );
+                                  }
+                                  unawaited(controller.loadDeviceMedia());
+                                  if (sheetContext.mounted) {
+                                    Navigator.pop(sheetContext);
+                                  }
+                                  if (context.mounted) {
+                                    _showToast(
+                                      context,
+                                      'Excluded $count folder${count == 1 ? '' : 's'}',
+                                    );
+                                  }
+                                },
+                          child: Text(
+                            selectedPaths.isEmpty
+                                ? 'Select folders to exclude'
+                                : 'Exclude ${selectedPaths.length} folder${selectedPaths.length == 1 ? '' : 's'}',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     ),
   );
+  searchController.dispose();
 }
 
 void _showToast(BuildContext context, String message) {

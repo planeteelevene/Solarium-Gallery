@@ -1414,10 +1414,15 @@ class MainActivity : FlutterActivity() {
         providedOldPath: String?,
         rawNewFileName: String
     ): Boolean {
-        val newFileName = rawNewFileName.trim()
-        if (newFileName.isEmpty() || newFileName.contains("/") || newFileName.contains("\\")) {
+        val sanitizedInput = rawNewFileName
+            .replace(Regex("[/\\\\:*?\"<>|\\x00-\\x1F]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trimEnd('.', ' ')
+        if (sanitizedInput.isEmpty()) {
             return false
         }
+
         val sourcePath = if (!providedOldPath.isNullOrBlank() && File(providedOldPath).exists()) {
             providedOldPath
         } else if (!id.isNullOrBlank()) {
@@ -1427,12 +1432,47 @@ class MainActivity : FlutterActivity() {
         }
         val sourceFile = sourcePath?.let { File(it) }
         val parentDir = sourceFile?.parentFile
+
+        // Always preserve the real on-disk extension (e.g. .png for screenshots)
+        // when the requested name omits it so MediaStore never mangles the name.
+        val sourceExt = sourceFile?.extension?.takeIf { it.isNotEmpty() && it.length <= 6 }
+        val newFileName = if (
+            sourceExt != null &&
+            !sanitizedInput.endsWith(".$sourceExt", ignoreCase = true)
+        ) {
+            "$sanitizedInput.$sourceExt"
+        } else {
+            sanitizedInput
+        }
+
         val destFile = if (parentDir != null) File(parentDir, newFileName) else null
         if (sourceFile != null && destFile != null && sourceFile.absolutePath == destFile.absolutePath) {
             return true
         }
-        if (destFile != null && destFile.exists()) {
+        val isCaseOnlyRename = sourceFile != null && destFile != null &&
+            sourceFile.absolutePath.equals(destFile.absolutePath, ignoreCase = true)
+        if (!isCaseOnlyRename && destFile != null && destFile.exists()) {
             return false
+        }
+
+        // Rename directly on disk FIRST when accessible so Android MediaStore
+        // cannot silently rewrite the filename or append " (1)" / garbage.
+        var renamedOnDisk = false
+        if (sourceFile != null && destFile != null && sourceFile.exists()) {
+            val origModified = sourceFile.lastModified()
+            renamedOnDisk = try {
+                if (isCaseOnlyRename) {
+                    val tmpFile = File(parentDir, ".solarium_rename_${System.nanoTime()}.$sourceExt")
+                    sourceFile.renameTo(tmpFile) && tmpFile.renameTo(destFile)
+                } else {
+                    sourceFile.renameTo(destFile)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (renamedOnDisk && origModified > 0L && destFile.lastModified() <= 0L) {
+                destFile.setLastModified(origModified)
+            }
         }
 
         var renamedViaMediaStore = false
@@ -1444,25 +1484,38 @@ class MainActivity : FlutterActivity() {
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             }
             val uri = ContentUris.withAppendedId(baseUri, numericId)
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
+            val titleWithoutExt = newFileName.substringBeforeLast('.', newFileName)
+            if (renamedOnDisk && destFile != null) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DATA, destFile.absolutePath)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
+                    put(MediaStore.MediaColumns.TITLE, titleWithoutExt)
+                }
+                renamedViaMediaStore = try {
+                    contentResolver.update(uri, values, null, null) > 0
+                } catch (_: Exception) {
+                    // Fallback: update DISPLAY_NAME/TITLE without DATA on stricter OS builds.
+                    try {
+                        val fallback = ContentValues().apply {
+                            put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
+                            put(MediaStore.MediaColumns.TITLE, titleWithoutExt)
+                        }
+                        contentResolver.update(uri, fallback, null, null) > 0
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+            } else if (!renamedOnDisk) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, newFileName)
+                    put(MediaStore.MediaColumns.TITLE, titleWithoutExt)
+                }
+                renamedViaMediaStore = try {
+                    contentResolver.update(uri, values, null, null) > 0
+                } catch (_: Exception) {
+                    false
+                }
             }
-            renamedViaMediaStore = try {
-                contentResolver.update(uri, values, null, null) > 0
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        var renamedOnDisk = false
-        if (sourceFile != null && destFile != null && sourceFile.exists()) {
-            val origModified = sourceFile.lastModified()
-            renamedOnDisk = sourceFile.renameTo(destFile)
-            if (renamedOnDisk && origModified > 0L && destFile.lastModified() <= 0L) {
-                destFile.setLastModified(origModified)
-            }
-        } else if (renamedViaMediaStore && destFile != null && destFile.exists()) {
-            renamedOnDisk = true
         }
 
         if (!renamedOnDisk && !renamedViaMediaStore) {

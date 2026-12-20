@@ -493,6 +493,8 @@ class AppSettings {
     this.autoPlayVideos = true,
     this.carouselEnabled = true,
     this.omnidirectionalSelection = false,
+    this.portraitModeLock = true,
+    this.vaultUseBiometric = true,
     this.deleteInstantly = true,
     this.gestureZoneWidth = 0.25,
     this.gestureZoneHeight = 0.90,
@@ -542,6 +544,8 @@ class AppSettings {
   final bool autoPlayVideos;
   final bool carouselEnabled;
   final bool omnidirectionalSelection;
+  final bool portraitModeLock;
+  final bool vaultUseBiometric;
   final bool deleteInstantly;
   final double gestureZoneWidth;
   final double gestureZoneHeight;
@@ -581,6 +585,8 @@ class AppSettings {
     bool? autoPlayVideos,
     bool? carouselEnabled,
     bool? omnidirectionalSelection,
+    bool? portraitModeLock,
+    bool? vaultUseBiometric,
     bool? deleteInstantly,
     double? gestureZoneWidth,
     double? gestureZoneHeight,
@@ -628,6 +634,8 @@ class AppSettings {
       carouselEnabled: carouselEnabled ?? this.carouselEnabled,
       omnidirectionalSelection:
           omnidirectionalSelection ?? this.omnidirectionalSelection,
+      portraitModeLock: portraitModeLock ?? this.portraitModeLock,
+      vaultUseBiometric: vaultUseBiometric ?? this.vaultUseBiometric,
       deleteInstantly: deleteInstantly ?? this.deleteInstantly,
       gestureZoneWidth: gestureZoneWidth ?? this.gestureZoneWidth,
       gestureZoneHeight: gestureZoneHeight ?? this.gestureZoneHeight,

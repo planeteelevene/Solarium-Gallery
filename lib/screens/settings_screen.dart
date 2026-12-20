@@ -10,13 +10,13 @@ import '../theme/solarium_theme.dart';
 import '../widgets/animated_nav_icon.dart';
 import '../widgets/expressive_slider.dart';
 import '../widgets/features_dialog.dart';
-import '../widgets/more_options_sheet.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/solarium_logo.dart';
 import '../widgets/slideshow_setup_sheet.dart';
 import 'appearance_screen.dart';
 import 'privacy_management_screen.dart';
 import 'solarium_wrapped_screen.dart';
+import 'storage_insights_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -248,10 +248,67 @@ class _SettingsScreenState extends State<SettingsScreen>
                           icon: Icons.shield_rounded,
                           title: 'Vault protection',
                           subtitle: settings.vaultProtectionEnabled
-                              ? 'PIN protection is enabled for vaulted media'
-                              : 'Require PIN protection before opening Vault',
+                              ? (settings.vaultUseBiometric
+                                    ? 'Fingerprint (with PIN fallback)'
+                                    : 'PIN protection enabled')
+                              : 'Require authentication before opening Vault',
                           value: settings.vaultProtectionEnabled,
                           onChanged: ctrl.setVaultProtection,
+                        ),
+                        Divider(height: 1, color: palette.divider),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                          child: Row(
+                            children: [
+                              Icon(
+                                settings.vaultUseBiometric
+                                    ? Icons.fingerprint_rounded
+                                    : Icons.pin_outlined,
+                                size: 20,
+                                color: palette.accentSoftText,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Text(
+                                  'Unlock method',
+                                  style: TextStyle(
+                                    color: palette.textPrimary,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              ChoiceChip(
+                                label: const Text('PIN'),
+                                selected: !settings.vaultUseBiometric,
+                                onSelected: (_) =>
+                                    ctrl.setVaultUseBiometric(false),
+                                selectedColor: palette.accentPill,
+                                labelStyle: TextStyle(
+                                  color: !settings.vaultUseBiometric
+                                      ? palette.accentPillText
+                                      : palette.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: const Text('Fingerprint'),
+                                selected: settings.vaultUseBiometric,
+                                onSelected: (_) =>
+                                    ctrl.setVaultUseBiometric(true),
+                                selectedColor: palette.accentPill,
+                                labelStyle: TextStyle(
+                                  color: settings.vaultUseBiometric
+                                      ? palette.accentPillText
+                                      : palette.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         Divider(height: 1, color: palette.divider),
                         _ActionPillSettingsRow(
@@ -282,6 +339,402 @@ class _SettingsScreenState extends State<SettingsScreen>
                           },
                         ),
                       ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showPhotoGalleryConfigSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.menuSurface,
+      clipBehavior: Clip.antiAlias,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final settings = ctrl.settings;
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.textSecondary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    SolariumStrings.tx('Photo Gallery Configuration'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Material(
+                    color: palette.elevated,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      side: BorderSide(
+                        color: palette.divider.withValues(alpha: 0.8),
+                        width: 0.6,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _withDividers(palette, [
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.view_carousel_outlined,
+                          title: 'Carousel scrubber',
+                          subtitle:
+                              'Continuous bottom scrubber when swiping media',
+                          value: settings.carouselEnabled,
+                          onChanged: ctrl.setCarouselEnabled,
+                        ),
+                        _ChevronSettingsRow(
+                          palette: palette,
+                          icon: Icons.slideshow_rounded,
+                          title: 'Slideshow',
+                          subtitle:
+                              '${settings.slideshowIntervalSeconds}s · ${settings.slideshowTransition == SlideshowTransition.none ? 'Cut' : settings.slideshowTransition.name}${settings.slideshowShuffle ? ' · Shuffle' : ''}${settings.slideshowLoop ? ' · Loop' : ''}',
+                          onTap: () =>
+                              _showSlideshowSettingsSheet(ctrl, palette),
+                        ),
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.open_with_rounded,
+                          title: 'Omnidirectional selection',
+                          subtitle: settings.omnidirectionalSelection
+                              ? 'Drag-selection follows movement in every direction'
+                              : 'Off · long-press selects only the touched item',
+                          value: settings.omnidirectionalSelection,
+                          onChanged: ctrl.setOmnidirectionalSelection,
+                        ),
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.screen_lock_portrait_rounded,
+                          title: 'Portrait mode lock',
+                          subtitle: settings.portraitModeLock
+                              ? 'On · stay in portrait mode'
+                              : 'Off · follow system auto-rotate',
+                          value: settings.portraitModeLock,
+                          onChanged: ctrl.setPortraitModeLock,
+                        ),
+                      ]),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showVideoPlaybackSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.menuSurface,
+      clipBehavior: Clip.antiAlias,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final settings = ctrl.settings;
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.textSecondary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    SolariumStrings.tx('Video Playback Settings'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Material(
+                    color: palette.elevated,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      side: BorderSide(
+                        color: palette.divider.withValues(alpha: 0.8),
+                        width: 0.6,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _withDividers(palette, [
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.play_circle_outline_rounded,
+                          title: 'Auto-Play Videos',
+                          subtitle:
+                              'Start playback automatically when opening videos',
+                          value: settings.autoPlayVideos,
+                          onChanged: ctrl.setAutoPlayVideos,
+                        ),
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.volume_off_outlined,
+                          title: 'Start Videos Muted',
+                          subtitle: settings.startVideosMuted
+                              ? 'Videos start muted by default'
+                              : 'Videos open with sound on',
+                          value: settings.startVideosMuted,
+                          onChanged: ctrl.setStartVideosMuted,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.fast_forward_rounded,
+                                    size: 20,
+                                    color: palette.accentSoftText,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          SolariumStrings.tx(
+                                            'Video Skip Interval',
+                                          ),
+                                          style: TextStyle(
+                                            color: palette.textPrimary,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${settings.videoSkipSeconds} second${settings.videoSkipSeconds == 1 ? '' : 's'} per rewind / fast-forward',
+                                          style: TextStyle(
+                                            color: palette.textSecondary,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  _StepperCircleButton(
+                                    icon: Icons.remove_rounded,
+                                    palette: palette,
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      ctrl.setVideoSkipSeconds(
+                                        settings.videoSkipSeconds - 1,
+                                      );
+                                    },
+                                  ),
+                                  SizedBox(
+                                    width: 32,
+                                    child: Text(
+                                      '${settings.videoSkipSeconds}s',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: palette.textPrimary,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  _StepperCircleButton(
+                                    icon: Icons.add_rounded,
+                                    palette: palette,
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      ctrl.setVideoSkipSeconds(
+                                        settings.videoSkipSeconds + 1,
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              ExpressiveColumnsSlider(
+                                value: settings.videoSkipSeconds.clamp(1, 10),
+                                min: 1,
+                                max: 10,
+                                palette: palette,
+                                onChanged: ctrl.setVideoSkipSeconds,
+                              ),
+                            ],
+                          ),
+                        ),
+                        _GestureZoneWidthSettingsRow(
+                          palette: palette,
+                          value: settings.gestureZoneWidth,
+                          onChanged: ctrl.setGestureZoneWidth,
+                        ),
+                        _GestureZoneHeightSettingsRow(
+                          palette: palette,
+                          value: settings.gestureZoneHeight,
+                          onChanged: ctrl.setGestureZoneHeight,
+                        ),
+                      ]),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showSlideshowSettingsSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.menuSurface,
+      clipBehavior: Clip.antiAlias,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final settings = ctrl.settings;
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.textSecondary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    SolariumStrings.tx('Slideshow'),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Material(
+                    color: palette.elevated,
+                    clipBehavior: Clip.antiAlias,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      side: BorderSide(
+                        color: palette.divider.withValues(alpha: 0.8),
+                        width: 0.6,
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _withDividers(palette, [
+                        _ChevronSettingsRow(
+                          palette: palette,
+                          icon: Icons.timer_outlined,
+                          title: 'Default Slide Duration',
+                          subtitle:
+                              '${settings.slideshowIntervalSeconds}s per slide',
+                          onTap: () => showSlideshowSetupSheet(
+                            context: context,
+                            controller: ctrl,
+                            palette: palette,
+                          ),
+                        ),
+                        _ChevronSettingsRow(
+                          palette: palette,
+                          icon: Icons.compare_arrows_rounded,
+                          title: 'Transition Style',
+                          subtitle:
+                              settings.slideshowTransition ==
+                                  SlideshowTransition.none
+                              ? 'None (Cut)'
+                              : settings.slideshowTransition.name,
+                          onTap: () => showSlideshowSetupSheet(
+                            context: context,
+                            controller: ctrl,
+                            palette: palette,
+                          ),
+                        ),
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.shuffle_rounded,
+                          title: 'Shuffle by Default',
+                          subtitle: 'Randomize slideshow order when started',
+                          value: settings.slideshowShuffle,
+                          onChanged: ctrl.setSlideshowShuffle,
+                        ),
+                        _SwitchSettingsRow(
+                          palette: palette,
+                          icon: Icons.repeat_rounded,
+                          title: 'Loop Slideshow',
+                          subtitle: 'Continue from the first item after the last',
+                          value: settings.slideshowLoop,
+                          onChanged: ctrl.setSlideshowLoop,
+                        ),
+                      ]),
                     ),
                   ),
                 ],
@@ -620,12 +1073,13 @@ class _SettingsScreenState extends State<SettingsScreen>
           constraints: BoxConstraints(
             maxHeight: MediaQuery.sizeOf(context).height * 0.78,
           ),
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
                   title,
                   style: TextStyle(
                     color: palette.textPrimary,
@@ -633,32 +1087,50 @@ class _SettingsScreenState extends State<SettingsScreen>
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              for (final opt in options)
-                ListTile(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  title: Text(
-                    opt,
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontWeight: opt == current
-                          ? FontWeight.w800
-                          : FontWeight.w600,
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: palette.elevated,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: palette.border.withValues(alpha: 0.7),
+                      width: 0.8,
                     ),
                   ),
-                  trailing: opt == current
-                      ? Icon(Icons.check_rounded, color: palette.accentSoftText)
-                      : null,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    onSelected(opt);
-                    Navigator.pop(context);
-                  },
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (var i = 0; i < options.length; i++) ...[
+                        if (i > 0) Divider(height: 1, color: palette.divider),
+                        ListTile(
+                          title: Text(
+                            options[i],
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontWeight: options[i] == current
+                                  ? FontWeight.w800
+                                  : FontWeight.w700,
+                            ),
+                          ),
+                          trailing: options[i] == current
+                              ? Icon(
+                                  Icons.check_rounded,
+                                  color: palette.accentSoftText,
+                                )
+                              : null,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onSelected(options[i]);
+                            Navigator.pop(context);
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -668,10 +1140,10 @@ class _SettingsScreenState extends State<SettingsScreen>
   Future<void> _showStorageInsights(
     GalleryController ctrl,
     SolariumPalette palette,
-  ) => showStorageInsightsDialog(
-    context: context,
-    controller: ctrl,
-    palette: palette,
+  ) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => StorageInsightsScreen(controller: ctrl),
+    ),
   );
 
   Future<void> _showSolariumWrapped(
@@ -1625,264 +2097,66 @@ class _SettingsScreenState extends State<SettingsScreen>
         ];
 
         final viewerRows = <Widget>[
-          // Photo / viewer options first
+          // Single tappable card for photo gallery settings (above Video Playback)
           if (_matchesQuery('Viewer & Playback', [
+            'Photo Gallery Configuration',
+            'Portrait mode lock',
+            'rotation',
+            'auto-rotate',
             'Carousel scrubber',
             'Samsung-style carousel',
             'scrubber',
             'carousel strip',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.view_carousel_outlined,
-              title: 'Carousel scrubber',
-              subtitle: 'Continuous bottom scrubber when swiping media',
-              value: settings.carouselEnabled,
-              onChanged: ctrl.setCarouselEnabled,
-            ),
-          if (_matchesQuery('Viewer & Playback', [
+            'Slideshow',
+            'Default Slide Duration',
+            'Transition Style',
+            'Shuffle by Default',
+            'Loop Slideshow',
+            '${settings.slideshowIntervalSeconds}s',
+            settings.slideshowTransition.name,
+            'interval',
+            'random',
+            'repeat',
             'Omnidirectional selection',
             'drag selection',
             'swipe selection',
           ]))
-            _SwitchSettingsRow(
+            _ChevronSettingsRow(
               palette: palette,
-              icon: Icons.open_with_rounded,
-              title: 'Omnidirectional selection',
-              subtitle: settings.omnidirectionalSelection
-                  ? 'Drag-selection follows movement in every direction'
-                  : 'Off · long-press selects only the touched item',
-              value: settings.omnidirectionalSelection,
-              onChanged: ctrl.setOmnidirectionalSelection,
+              icon: Icons.photo_library_outlined,
+              title: 'Photo Gallery Configuration',
+              subtitle:
+                  'Carousel ${settings.carouselEnabled ? 'on' : 'off'} · Slideshow ${settings.slideshowIntervalSeconds}s · Drag select ${settings.omnidirectionalSelection ? 'on' : 'off'}',
+              onTap: () => _showPhotoGalleryConfigSheet(ctrl, palette),
             ),
-          // Video playback options below
+          // Single tappable card for all video playback settings
           if (_matchesQuery('Viewer & Playback', [
+            'Video Playback Settings',
+            'Video Playback',
             'Auto-Play Videos',
+            'Start Videos Muted',
+            'Video Skip Interval',
+            'Gesture Zone Width',
+            'Gesture Zone Height',
             'playback',
             'videos',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.play_circle_outline_rounded,
-              title: 'Auto-Play Videos',
-              subtitle: 'Start playback automatically when opening videos',
-              value: settings.autoPlayVideos,
-              onChanged: ctrl.setAutoPlayVideos,
-            ),
-          if (_matchesQuery('Viewer & Playback', [
-            'Start Videos Muted',
-            'sound',
             'mute',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.volume_off_outlined,
-              title: 'Start Videos Muted',
-              subtitle: settings.startVideosMuted
-                  ? 'Videos start muted by default'
-                  : 'Videos open with sound on',
-              value: settings.startVideosMuted,
-              onChanged: ctrl.setStartVideosMuted,
-            ),
-          if (_matchesQuery('Viewer & Playback', [
-            SolariumStrings.tx('Video Skip Interval'),
             'rewind',
             'fast forward',
             'seek',
-            '${settings.videoSkipSeconds}s',
-          ]))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.fast_forward_rounded,
-                        size: 20,
-                        color: palette.accentSoftText,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              SolariumStrings.tx('Video Skip Interval'),
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${settings.videoSkipSeconds} second${settings.videoSkipSeconds == 1 ? '' : 's'} per rewind / fast-forward',
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      _StepperCircleButton(
-                        icon: Icons.remove_rounded,
-                        palette: palette,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          ctrl.setVideoSkipSeconds(
-                            settings.videoSkipSeconds - 1,
-                          );
-                        },
-                      ),
-                      SizedBox(
-                        width: 32,
-                        child: Text(
-                          '${settings.videoSkipSeconds}s',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: palette.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      _StepperCircleButton(
-                        icon: Icons.add_rounded,
-                        palette: palette,
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          ctrl.setVideoSkipSeconds(
-                            settings.videoSkipSeconds + 1,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  ExpressiveColumnsSlider(
-                    value: settings.videoSkipSeconds.clamp(1, 10),
-                    min: 1,
-                    max: 10,
-                    palette: palette,
-                    onChanged: ctrl.setVideoSkipSeconds,
-                  ),
-                ],
-              ),
-            ),
-          if (_matchesQuery('Viewer & Playback', [
-            SolariumStrings.tx('Gesture Zone Width'),
-            'brightness zone',
-            'volume zone',
-            'edge gesture',
-          ]))
-            _GestureZoneWidthSettingsRow(
-              palette: palette,
-              value: settings.gestureZoneWidth,
-              onChanged: ctrl.setGestureZoneWidth,
-            ),
-          if (_matchesQuery('Viewer & Playback', [
-            SolariumStrings.tx('Gesture Zone Height'),
-            'vertical depth',
-            'brightness height',
-            'volume height',
-          ]))
-            _GestureZoneHeightSettingsRow(
-              palette: palette,
-              value: settings.gestureZoneHeight,
-              onChanged: ctrl.setGestureZoneHeight,
-            ),
-        ];
-
-        final slideshowRows = <Widget>[
-          if (_matchesQuery('Slideshow', [
-            'Default Slide Duration',
-            '${settings.slideshowIntervalSeconds}s',
-            'interval',
           ]))
             _ChevronSettingsRow(
               palette: palette,
-              icon: Icons.timer_outlined,
-              title: 'Default Slide Duration',
-              subtitle: '${settings.slideshowIntervalSeconds}s per slide',
-              onTap: () => showSlideshowSetupSheet(
-                context: context,
-                controller: ctrl,
-                palette: palette,
-              ),
-            ),
-          if (_matchesQuery('Slideshow', [
-            'Transition Style',
-            settings.slideshowTransition.name,
-            'Fade',
-            'Slide',
-            'Zoom',
-            'None',
-          ]))
-            _ChevronSettingsRow(
-              palette: palette,
-              icon: Icons.compare_arrows_rounded,
-              title: 'Transition Style',
-              subtitle: settings.slideshowTransition == SlideshowTransition.none
-                  ? 'None (Cut)'
-                  : settings.slideshowTransition.name,
-              onTap: () => showSlideshowSetupSheet(
-                context: context,
-                controller: ctrl,
-                palette: palette,
-              ),
-            ),
-          if (_matchesQuery('Slideshow', [
-            'Shuffle by Default',
-            'random',
-            'shuffle',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.shuffle_rounded,
-              title: 'Shuffle by Default',
-              subtitle: 'Randomize slideshow order when started',
-              value: settings.slideshowShuffle,
-              onChanged: ctrl.setSlideshowShuffle,
-            ),
-          if (_matchesQuery('Slideshow', ['Loop Slideshow', 'repeat', 'loop']))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.repeat_rounded,
-              title: 'Loop Slideshow',
-              subtitle: 'Continue from the first item after the last',
-              value: settings.slideshowLoop,
-              onChanged: ctrl.setSlideshowLoop,
+              icon: Icons.play_circle_outline_rounded,
+              title: 'Video Playback Settings',
+              subtitle:
+                  '${settings.autoPlayVideos ? 'Auto-play on' : 'Auto-play off'} · ${settings.startVideosMuted ? 'Muted' : 'Sound on'} · ${settings.videoSkipSeconds}s skip',
+              onTap: () => _showVideoPlaybackSheet(ctrl, palette),
             ),
         ];
 
         final vaultRows = <Widget>[
-          if (_matchesQuery('Vault & Privacy', [
-            'Vault',
-            'Vault protection',
-            'PIN protection',
-            'biometric',
-            'Set Vault PIN',
-            'Change Vault PIN',
-            'vaulted',
-            'restore',
-            'unvault',
-          ]))
-            _ChevronSettingsRow(
-              palette: palette,
-              icon: Icons.lock_rounded,
-              title: SolariumStrings.tr('vault'),
-              subtitle: ctrl.vaultItems.isEmpty
-                  ? (settings.vaultProtectionEnabled
-                        ? 'Empty · Protection on'
-                        : 'Empty')
-                  : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted${settings.vaultProtectionEnabled ? ' · Protected' : ''}',
-              onTap: () => _showVaultSettingsSheet(ctrl, palette),
-            ),
-          if (_matchesQuery('Vault & Privacy', [
+          if (_matchesQuery('Privacy & Vault', [
             'Hidden Albums',
             'unhide',
             'restore hidden',
@@ -1903,7 +2177,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                 );
               },
             ),
-          if (_matchesQuery('Vault & Privacy', [
+          if (_matchesQuery('Privacy & Vault', [
             'Excluded Folders',
             'excluded',
             'include folder',
@@ -1923,6 +2197,28 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                 );
               },
+            ),
+          if (_matchesQuery('Privacy & Vault', [
+            'Vault',
+            'Vault protection',
+            'PIN protection',
+            'biometric',
+            'Set Vault PIN',
+            'Change Vault PIN',
+            'vaulted',
+            'restore',
+            'unvault',
+          ]))
+            _ChevronSettingsRow(
+              palette: palette,
+              icon: Icons.lock_rounded,
+              title: SolariumStrings.tr('vault'),
+              subtitle: ctrl.vaultItems.isEmpty
+                  ? (settings.vaultProtectionEnabled
+                        ? 'Empty · Protection on'
+                        : 'Empty')
+                  : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted${settings.vaultProtectionEnabled ? ' · Protected' : ''}',
+              onTap: () => _showVaultSettingsSheet(ctrl, palette),
             ),
         ];
 
@@ -2048,17 +2344,6 @@ class _SettingsScreenState extends State<SettingsScreen>
               subtitle:
                   '${ctrl.formattedTotalMediaCount} · ${ctrl.totalSizeLabel} used',
               onTap: () => _showStorageInsights(ctrl, palette),
-            ),
-          if (_matchesQuery('Storage & Trash', [
-            'Solarium Wrapped',
-            'year in photos & videos',
-          ]))
-            _ChevronSettingsRow(
-              palette: palette,
-              icon: Icons.auto_awesome_outlined,
-              title: 'Solarium Wrapped',
-              subtitle: 'Your year in photos & videos',
-              onTap: () => _showSolariumWrapped(ctrl, palette),
             ),
           if (_matchesQuery('Storage & Trash', [
             'Trash',
@@ -2257,17 +2542,31 @@ class _SettingsScreenState extends State<SettingsScreen>
             ),
         ];
 
+        final wrappedRows = <Widget>[
+          if (_matchesQuery('Highlights', [
+            'Solarium Wrapped',
+            'year in photos & videos',
+          ]))
+            _ChevronSettingsRow(
+              palette: palette,
+              icon: Icons.auto_awesome_outlined,
+              title: 'Solarium Wrapped',
+              subtitle: 'Your year in photos & videos',
+              onTap: () => _showSolariumWrapped(ctrl, palette),
+            ),
+        ];
+
         final hasAnyMatches =
             appearanceRows.isNotEmpty ||
             languageRows.isNotEmpty ||
             viewerRows.isNotEmpty ||
-            slideshowRows.isNotEmpty ||
             vaultRows.isNotEmpty ||
             navigationOrderMatches ||
             permissionsAndDirRows.isNotEmpty ||
             storageRows.isNotEmpty ||
             backupRows.isNotEmpty ||
-            aboutRows.isNotEmpty;
+            aboutRows.isNotEmpty ||
+            wrappedRows.isNotEmpty;
 
         return Scaffold(
           backgroundColor: palette.background,
@@ -2410,17 +2709,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                       ),
                       const SizedBox(height: 22),
                     ],
-                    if (slideshowRows.isNotEmpty) ...[
-                      _SectionLabel(
-                        title: SolariumStrings.tr('slideshow'),
-                        palette: palette,
-                      ),
-                      _SettingsGroupCard(
-                        palette: palette,
-                        children: _withDividers(palette, slideshowRows),
-                      ),
-                      const SizedBox(height: 22),
-                    ],
                     if (vaultRows.isNotEmpty) ...[
                       _SectionLabel(
                         title: SolariumStrings.tr('vault_privacy'),
@@ -2462,6 +2750,17 @@ class _SettingsScreenState extends State<SettingsScreen>
                       _SettingsGroupCard(
                         palette: palette,
                         children: _withDividers(palette, backupRows),
+                      ),
+                      const SizedBox(height: 22),
+                    ],
+                    if (wrappedRows.isNotEmpty) ...[
+                      _SectionLabel(
+                        title: SolariumStrings.tr('highlights'),
+                        palette: palette,
+                      ),
+                      _SettingsGroupCard(
+                        palette: palette,
+                        children: _withDividers(palette, wrappedRows),
                       ),
                       const SizedBox(height: 22),
                     ],

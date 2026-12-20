@@ -727,12 +727,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     await _setNativeOrientation('lock_current');
   }
 
-  Future<void> _restoreAppOrientation() async {
-    await SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.portraitUp,
-    ]);
-    await _setNativeOrientation('portrait');
-  }
+  Future<void> _restoreAppOrientation() =>
+      widget.controller.applyAppOrientation();
 
   Future<void> _toggleOrientation() async {
     final lock = !_rotationLocked;

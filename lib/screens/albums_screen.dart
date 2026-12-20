@@ -16,6 +16,7 @@ import '../widgets/more_options_sheet.dart';
 import '../widgets/photo_cover_picker.dart';
 import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
+import '../widgets/vault_pin_dialog.dart';
 import '../widgets/features_dialog.dart';
 import '../widgets/solarium_logo.dart';
 import 'album_detail_screen.dart';
@@ -545,54 +546,29 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     if (!ctrl.settings.vaultProtectionEnabled || pin == null || pin.isEmpty) {
       return true;
     }
-    try {
-      final bioOk = await const MethodChannel(
-        'solarium/device_storage',
-      ).invokeMethod<bool>('authenticateBiometric');
-      if (bioOk == true) return true;
-    } catch (_) {
-      // Biometric channel not available or declined; fall back to Vault PIN.
+
+    Future<bool> tryBiometric() async {
+      try {
+        final bioOk = await const MethodChannel(
+          'solarium/device_storage',
+        ).invokeMethod<bool>('authenticateBiometric');
+        return bioOk == true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    if (ctrl.settings.vaultUseBiometric) {
+      if (await tryBiometric()) return true;
     }
     if (!mounted) return false;
-    final pinController = TextEditingController();
-    final matched = await showDialog<bool>(
+    return showMorphingVaultPinDialog(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: Text(
-          SolariumStrings.tx('Unlock Vault'),
-          style: TextStyle(
-            color: palette.textPrimary,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        content: TextField(
-          controller: pinController,
-          autofocus: true,
-          obscureText: true,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            hintText: SolariumStrings.tx('Enter Vault PIN'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx, false),
-            child: Text(
-              SolariumStrings.tx('Cancel'),
-              style: TextStyle(color: palette.textSecondary),
-            ),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogCtx, pinController.text == pin),
-            child: Text(SolariumStrings.tx('Unlock')),
-          ),
-        ],
-      ),
+      palette: palette,
+      expectedPin: pin,
+      allowBiometricFallback: ctrl.settings.vaultUseBiometric,
+      onBiometricTap: tryBiometric,
     );
-    if (matched != true && mounted) {
-      _showAlbumToast('Incorrect Vault PIN');
-    }
-    return matched == true;
   }
 
   Future<void> _deleteSelectedAlbums() async {
@@ -2804,9 +2780,46 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: Center(
-                    child: SolariumExpressiveLoader(
-                      color: palette.accentSoftText,
-                      size: 46,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SolariumExpressiveLoader(
+                            color: palette.textPrimary,
+                            containerColor: palette.textSecondary.withValues(
+                              alpha: 0.10,
+                            ),
+                            contained: true,
+                            size: 64,
+                            config: const SolariumLoaderConfig(
+                              showTrackRing: true,
+                            ),
+                          ),
+                          const SizedBox(height: 22),
+                          Text(
+                            'Analysing my files...',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Scanning folders & media library',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 )
@@ -3116,6 +3129,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     if (next != _trashGridColumns) {
       HapticFeedback.selectionClick();
       setState(() => _trashGridColumns = next);
+      widget.controller.setGridColumns(next);
     }
   }
 
@@ -3360,12 +3374,13 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 150),
+                padding: const EdgeInsets.fromLTRB(0, 0, 0, 150),
                 sliver: SliverGrid(
                   key: _trashGridKey,
                   delegate: SliverChildBuilderDelegate((context, index) {
                     final item = items[index];
                     final isSelected = _trashSelectedIds.contains(item.id);
+                    final trashCols = ctrl.settings.gridColumns.clamp(1, 32);
                     return GestureDetector(
                       onTap: () {
                         if (_suppressNextTrashTap) {
@@ -3385,32 +3400,32 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                           _openMediaViewer(items, index, 'Trash');
                         }
                       },
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            MediaArtworkTile(
-                              item: item,
-                              showBadges: true,
-                              thumbnailSize: 180,
-                            ),
-                            if (_trashSelectionMode)
-                              IgnorePointer(
-                                child: SelectionTileOverlay(
-                                  isSelected: isSelected,
-                                  palette: palette,
-                                ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          MediaArtworkTile(
+                            item: item,
+                            showBadges: true,
+                            thumbnailSize: trashCols >= 6
+                                ? 240
+                                : (trashCols >= 4 ? 360 : 540),
+                          ),
+                          if (_trashSelectionMode)
+                            IgnorePointer(
+                              child: SelectionTileOverlay(
+                                isSelected: isSelected,
+                                palette: palette,
                               ),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
                     );
                   }, childCount: items.length),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: _trashGridColumns,
-                    crossAxisSpacing: 4,
-                    mainAxisSpacing: 4,
+                    crossAxisCount: ctrl.settings.gridColumns.clamp(1, 32),
+                    crossAxisSpacing: 1.5,
+                    mainAxisSpacing: 1.5,
+                    childAspectRatio: 1.0,
                   ),
                 ),
               ),

@@ -1193,9 +1193,14 @@ class GalleryController extends ChangeNotifier {
     return result;
   }
 
+  static const Duration _minLoadingDisplayDuration = Duration(
+    milliseconds: 1400,
+  );
+
   /// Checks cached permissions at startup and requests media permission once
   /// only if not yet authorized, avoiding repeated permission popups.
   Future<void> initializeOnStartup() async {
+    final loadingWatch = Stopwatch()..start();
     _loadStatus = MediaLoadStatus.loading;
     _loadError = null;
     notifyListeners();
@@ -1218,7 +1223,7 @@ class GalleryController extends ChangeNotifier {
       }
 
       _ensureMediaChangeObserver();
-      await _fetchAlbumsInternal();
+      await _fetchAlbumsInternal(loadingWatch: loadingWatch);
       // Request notification access once after the first media load so the
       // Android 13+ prompt is runtime-driven without delaying the first frame.
       if (!_permissions.notificationsGranted) {
@@ -1237,9 +1242,11 @@ class GalleryController extends ChangeNotifier {
   Future<void> prepareBeforeFirstFrame() async {
     unawaited(DeviceThumbnailCache.warmDiskBridge());
     await _loadPersistedState();
+    unawaited(applyAppOrientation());
   }
 
   Future<void> loadDeviceMedia({bool forcePermissionPrompt = false}) async {
+    final loadingWatch = Stopwatch()..start();
     _loadStatus = MediaLoadStatus.loading;
     _loadError = null;
     notifyListeners();
@@ -1262,7 +1269,7 @@ class GalleryController extends ChangeNotifier {
       }
 
       _ensureMediaChangeObserver();
-      await _fetchAlbumsInternal();
+      await _fetchAlbumsInternal(loadingWatch: loadingWatch);
     } catch (e) {
       _loadStatus = MediaLoadStatus.error;
       _loadError = e.toString();
@@ -1270,7 +1277,7 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
-  Future<void> _fetchAlbumsInternal() async {
+  Future<void> _fetchAlbumsInternal({Stopwatch? loadingWatch}) async {
     await _loadPersistedState();
     final previousAlbums = List<AlbumItem>.from(_albums);
     final fetchedAlbums = await _mediaService.fetchAlbums();
@@ -1363,6 +1370,12 @@ class GalleryController extends ChangeNotifier {
       previousAlbums,
       nextAlbums,
     );
+    if (loadingWatch != null) {
+      final remaining = _minLoadingDisplayDuration - loadingWatch.elapsed;
+      if (remaining > Duration.zero) {
+        await Future<void>.delayed(remaining);
+      }
+    }
     _albums
       ..clear()
       ..addAll(nextAlbums);
@@ -1588,14 +1601,35 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
+  bool _replaceAlbumById(
+    List<AlbumItem> list,
+    String targetId,
+    AlbumItem Function(AlbumItem) transform,
+  ) {
+    for (var i = 0; i < list.length; i++) {
+      final current = list[i];
+      if (current.id == targetId) {
+        list[i] = transform(current);
+        return true;
+      }
+      if (current.isGroup && current.groupedAlbums.isNotEmpty) {
+        final children = List<AlbumItem>.from(current.groupedAlbums);
+        if (_replaceAlbumById(children, targetId, transform)) {
+          list[i] = current.copyWith(groupedAlbums: children);
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   Future<void> ensureAlbumItemsLoaded(
     String albumId, {
     bool loadMore = false,
     bool loadAllPages = false,
   }) async {
-    final idx = _albums.indexWhere((a) => a.id == albumId);
-    if (idx == -1) return;
-    final album = _albums[idx];
+    final album = findAlbumById(albumId);
+    if (album == null) return;
 
     if (album.isGroup) return;
     if (album.pathEntity == null || album.hasLoadedAllItems) return;
@@ -1607,10 +1641,10 @@ class GalleryController extends ChangeNotifier {
 
     try {
       while (true) {
-        final latestIdx = _albums.indexWhere((a) => a.id == albumId);
-        if (latestIdx == -1) break;
-        final current = _albums[latestIdx];
-        if (current.hasLoadedAllItems || current.pathEntity == null) break;
+        final current = findAlbumById(albumId);
+        if (current == null || current.hasLoadedAllItems || current.pathEntity == null) {
+          break;
+        }
 
         if (current.items.isNotEmpty) {
           await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -1622,9 +1656,8 @@ class GalleryController extends ChangeNotifier {
           pageSize: loadAllPages && page == 0 ? current.displayItemCount : 60,
         );
 
-        final refreshedIdx = _albums.indexWhere((a) => a.id == albumId);
-        if (refreshedIdx == -1) break;
-        final latest = _albums[refreshedIdx];
+        final latest = findAlbumById(albumId);
+        if (latest == null) break;
 
         final seenIds = <String>{for (final m in latest.items) m.id};
         final uniqueNew = <MediaItem>[];
@@ -1676,19 +1709,31 @@ class GalleryController extends ChangeNotifier {
                   latest.coverAsset)
             : latest.coverAsset;
 
-        _albums[refreshedIdx] = latest.copyWith(
-          items: merged,
-          isCustomCoverLocked: lockState.isLocked,
-          customCover: savedCover ?? latest.customCover,
-          coverAsset: resolvedAsset,
-          coverOverridePath: lockState.isLocked
-              ? lockState.overridePath
-              : latest.coverOverridePath,
-          customCoverAssetId: lockState.isLocked
-              ? savedCoverId
-              : latest.customCoverAssetId,
-          nextPageToLoad: page + 1,
-          hasLoadedAllItems: isDone,
+        if (kDebugMode) {
+          debugPrint(
+            '[ensureAlbumItemsLoaded] id=$albumId title="${latest.title}" '
+            'rel="${latest.relativePath}" page=$page fetched=${fetched.length} '
+            'merged=${merged.length} expected=${latest.displayItemCount}',
+          );
+        }
+
+        _replaceAlbumById(
+          _albums,
+          albumId,
+          (a) => a.copyWith(
+            items: merged,
+            isCustomCoverLocked: lockState.isLocked,
+            customCover: savedCover ?? a.customCover,
+            coverAsset: resolvedAsset,
+            coverOverridePath: lockState.isLocked
+                ? lockState.overridePath
+                : a.coverOverridePath,
+            customCoverAssetId: lockState.isLocked
+                ? savedCoverId
+                : a.customCoverAssetId,
+            nextPageToLoad: page + 1,
+            hasLoadedAllItems: isDone,
+          ),
         );
         notifyListeners();
         if (_activeTab == MainNavTab.explore) {
@@ -3336,7 +3381,12 @@ class GalleryController extends ChangeNotifier {
     if (album == null || target == null) return false;
 
     final existingExt = extractMediaExtension(target);
-    final safeBase = stripFilenameExtension(trimmed);
+    final sanitized = sanitizeFilenameBase(trimmed);
+    if (sanitized.isEmpty) return false;
+    final safeBase = stripFilenameExtension(
+      sanitized,
+      expectedExtension: existingExt,
+    );
     final finalName = existingExt.isNotEmpty
         ? '$safeBase$existingExt'
         : safeBase;
@@ -3418,10 +3468,55 @@ class GalleryController extends ChangeNotifier {
     return '';
   }
 
-  static String stripFilenameExtension(String title) {
-    final dot = title.lastIndexOf('.');
-    if (dot > 0 && dot < title.length - 1) return title.substring(0, dot);
-    return title;
+  static const Set<String> _knownMediaExtensions = {
+    '.png',
+    '.jpg',
+    '.jpeg',
+    '.webp',
+    '.gif',
+    '.heic',
+    '.heif',
+    '.avif',
+    '.bmp',
+    '.dng',
+    '.raw',
+    '.tiff',
+    '.tif',
+    '.mp4',
+    '.mov',
+    '.mkv',
+    '.avi',
+    '.webm',
+    '.m4v',
+    '.3gp',
+    '.ts',
+    '.flv',
+  };
+
+  static String sanitizeFilenameBase(String raw) => raw
+      .replaceAll(RegExp(r'[/\\:*?"<>|\x00-\x1F]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'[. ]+$'), '');
+
+  static String stripFilenameExtension(
+    String title, {
+    String? expectedExtension,
+  }) {
+    final trimmed = title.trim();
+    if (expectedExtension != null &&
+        expectedExtension.isNotEmpty &&
+        trimmed.toLowerCase().endsWith(expectedExtension.toLowerCase())) {
+      return trimmed.substring(0, trimmed.length - expectedExtension.length);
+    }
+    final dot = trimmed.lastIndexOf('.');
+    if (dot > 0 && dot < trimmed.length - 1) {
+      final ext = trimmed.substring(dot).toLowerCase();
+      if (_knownMediaExtensions.contains(ext)) {
+        return trimmed.substring(0, dot);
+      }
+    }
+    return trimmed;
   }
 
   static String extractMediaBaseTitle(MediaItem item) =>
@@ -3454,7 +3549,7 @@ class GalleryController extends ChangeNotifier {
     String baseName, {
     int startIndex = 1,
   }) async {
-    final cleanBase = baseName.trim();
+    final cleanBase = sanitizeFilenameBase(baseName);
     if (cleanBase.isEmpty || orderedMediaIds.isEmpty) {
       return BatchRenameResult(
         renamedCount: 0,
@@ -4530,6 +4625,47 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> applyAppOrientation() async {
+    final locked = _settings.portraitModeLock;
+    if (locked) {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    }
+    try {
+      await const MethodChannel('solarium/device_storage').invokeMethod<bool>(
+        'setScreenOrientation',
+        {'mode': locked ? 'portrait' : 'user'},
+      );
+    } on PlatformException {
+      // Ignore on unsupported hosts.
+    } on MissingPluginException {
+      // Ignore in widget tests.
+    }
+  }
+
+  void setPortraitModeLock(bool enabled) {
+    if (_settings.portraitModeLock == enabled) return;
+    _settings = _settings.copyWith(portraitModeLock: enabled);
+    _preferences?.setBool('settings.portraitModeLock', enabled);
+    unawaited(applyAppOrientation());
+    notifyListeners();
+  }
+
+  void setVaultUseBiometric(bool enabled) {
+    if (_settings.vaultUseBiometric == enabled) return;
+    _settings = _settings.copyWith(vaultUseBiometric: enabled);
+    _preferences?.setBool('settings.vaultUseBiometric', enabled);
+    notifyListeners();
+  }
+
   void setDeleteInstantly(bool enabled) {
     if (_settings.deleteInstantly == enabled) return;
     _settings = _settings.copyWith(deleteInstantly: enabled);
@@ -4944,6 +5080,8 @@ class GalleryController extends ChangeNotifier {
         showMediaBadges: map['showMediaBadges'] as bool?,
         carouselEnabled: map['carouselEnabled'] as bool?,
         omnidirectionalSelection: map['omnidirectionalSelection'] as bool?,
+        portraitModeLock: map['portraitModeLock'] as bool?,
+        vaultUseBiometric: map['vaultUseBiometric'] as bool?,
         deleteInstantly: map['deleteInstantly'] as bool?,
         startVideosMuted: map['startVideosMuted'] as bool?,
         albumMosaicMode: map['albumMosaicMode'] as bool?,
@@ -5119,6 +5257,8 @@ class GalleryController extends ChangeNotifier {
       'showMediaBadges': _settings.showMediaBadges,
       'carouselEnabled': _settings.carouselEnabled,
       'omnidirectionalSelection': _settings.omnidirectionalSelection,
+      'portraitModeLock': _settings.portraitModeLock,
+      'vaultUseBiometric': _settings.vaultUseBiometric,
       'deleteInstantly': _settings.deleteInstantly,
       'startVideosMuted': _settings.startVideosMuted,
       'albumMosaicMode': _settings.albumMosaicMode,
@@ -5412,6 +5552,8 @@ class GalleryController extends ChangeNotifier {
       ),
       omnidirectionalSelection:
           prefs.getBool('settings.omnidirectionalSelection') ?? false,
+      portraitModeLock: prefs.getBool('settings.portraitModeLock') ?? true,
+      vaultUseBiometric: prefs.getBool('settings.vaultUseBiometric') ?? true,
       deleteInstantly: prefs.getBool('settings.deleteInstantly') ?? true,
       gestureZoneWidth: prefs.getDouble('settings.gestureZoneWidth') ?? 0.25,
       gestureZoneHeight: prefs.getDouble('settings.gestureZoneHeight') ?? 0.90,

@@ -768,13 +768,14 @@ class _MediaArtPainter extends CustomPainter {
       oldDelegate.variant != variant || oldDelegate.palette != palette;
 }
 
-/// The polygon shapes available to [SolariumExpressiveLoader].
+/// The polygon shapes available to [SolariumExpressiveLoader], matching
+/// Google's Material 3 Expressive `LoadingIndicator` shape sequence.
 enum SolariumLoaderShape {
   softBurst,
-  roundedTriangle,
   cookie9Sided,
   roundedPentagon,
   pill,
+  roundedTriangle,
   cookie4Sided,
   softCircle,
 }
@@ -785,21 +786,22 @@ class SolariumLoaderConfig {
   const SolariumLoaderConfig({
     this.shapes = defaultShapes,
     this.beatDuration = const Duration(milliseconds: 650),
-    this.morphFraction = 0.62,
+    this.morphFraction = 0.72,
     this.filled = true,
     this.strokeWidth = 3.0,
     this.cornerRounding = 1.0,
-    this.containerScale = 1.45,
+    this.containerScale = 1.48,
     this.rotationTurnsPerCycle = 1.0,
+    this.showTrackRing = false,
   });
 
-  /// Exact 7-shape transition sequence (swap or reorder here without touching the painter).
+  /// Material 3 Expressive default 7-shape morphing sequence.
   static const List<SolariumLoaderShape> defaultShapes = <SolariumLoaderShape>[
     SolariumLoaderShape.softBurst,
-    SolariumLoaderShape.roundedTriangle,
     SolariumLoaderShape.cookie9Sided,
     SolariumLoaderShape.roundedPentagon,
     SolariumLoaderShape.pill,
+    SolariumLoaderShape.roundedTriangle,
     SolariumLoaderShape.cookie4Sided,
     SolariumLoaderShape.softCircle,
   ];
@@ -814,7 +816,7 @@ class SolariumLoaderConfig {
   final bool filled;
   final double strokeWidth;
 
-  /// 0.0 = sharper corners, 1.0 = default soft rounding.
+  /// 0.0 = sharper corners, 1.0 = default Material 3 Expressive rounding.
   final double cornerRounding;
 
   /// Circular container diameter relative to the indicator size.
@@ -822,6 +824,9 @@ class SolariumLoaderConfig {
 
   /// Total continuous rotation turns per full shape cycle.
   final double rotationTurnsPerCycle;
+
+  /// Draws a subtle static translucent circular track ring behind the polygon.
+  final bool showTrackRing;
 }
 
 class SolariumExpressiveLoader extends StatefulWidget {
@@ -839,7 +844,7 @@ class SolariumExpressiveLoader extends StatefulWidget {
   final double size;
   final bool contained;
 
-  /// Defaults to `Theme.of(context).colorScheme.secondaryContainer` when omitted.
+  /// Defaults to a subtle translucent neutral/theme circle when omitted.
   final Color? containerColor;
   final SolariumLoaderConfig config;
 
@@ -869,28 +874,40 @@ class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final indicatorColor = widget.color ?? scheme.primary;
+    final trackColor =
+        widget.containerColor ??
+        scheme.onSurface.withValues(alpha: 0.10);
+
     final indicator = SizedBox(
       width: widget.size,
       height: widget.size,
-      child: AnimatedBuilder(
-        animation: _controller,
-        builder: (_, _) => CustomPaint(
-          painter: _M3ExpressiveLoadingPainter(
-            progress: _controller.value,
-            color: indicatorColor,
-            config: widget.config,
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (_, _) => CustomPaint(
+            painter: _M3ExpressiveLoadingPainter(
+              progress: _controller.value,
+              color: indicatorColor,
+              trackColor: trackColor,
+              config: widget.config,
+            ),
           ),
         ),
       ),
     );
 
     if (!widget.contained) return indicator;
+    final outerSize = widget.size * widget.config.containerScale;
     return Container(
-      width: widget.size * widget.config.containerScale,
-      height: widget.size * widget.config.containerScale,
+      width: outerSize,
+      height: outerSize,
       decoration: BoxDecoration(
-        color: widget.containerColor ?? scheme.secondaryContainer,
+        color: trackColor,
         shape: BoxShape.circle,
+        border: Border.all(
+          color: scheme.onSurface.withValues(alpha: 0.08),
+          width: 1.0,
+        ),
       ),
       alignment: Alignment.center,
       child: indicator,
@@ -898,53 +915,244 @@ class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
   }
 }
 
+/// Damped spring curve modeled after Material 3 Expressive spatial motion
+/// (`dampingRatio = 0.65`, smooth overshoot & settle with zero snapping).
+double _expressiveSpring(double t) {
+  if (t <= 0.0) return 0.0;
+  if (t >= 1.0) return 1.0;
+  const zeta = 0.68;
+  const omega = 10.5;
+  final wd = omega * math.sqrt(1.0 - zeta * zeta);
+  final env = math.exp(-zeta * omega * t);
+  final v =
+      1.0 - env * (math.cos(wd * t) + (zeta * omega / wd) * math.sin(wd * t));
+  return v;
+}
+
+/// Precomputed arc-length-resampled closed unit contour (240 points) for
+/// artifact-free, silky-smooth morphing between arbitrary rounded polygons.
+class _NormalizedContour {
+  _NormalizedContour(this.points);
+
+  final List<Offset> points;
+
+  static const int sampleCount = 240;
+
+  static _NormalizedContour fromPolygonVertices(
+    List<Offset> vertices, {
+    required double cornerFraction,
+  }) {
+    final n = vertices.length;
+    final dense = <Offset>[];
+    final cf = cornerFraction.clamp(0.05, 0.48);
+
+    // Quadratic Bézier fillet at every vertex for true geometric rounding.
+    const stepsPerCorner = 12;
+    const stepsPerEdge = 4;
+    for (var i = 0; i < n; i++) {
+      final prev = vertices[(i - 1 + n) % n];
+      final curr = vertices[i];
+      final next = vertices[(i + 1) % n];
+
+      final start = Offset(
+        curr.dx + (prev.dx - curr.dx) * cf,
+        curr.dy + (prev.dy - curr.dy) * cf,
+      );
+      final end = Offset(
+        curr.dx + (next.dx - curr.dx) * cf,
+        curr.dy + (next.dy - curr.dy) * cf,
+      );
+
+      for (var s = 0; s <= stepsPerCorner; s++) {
+        final t = s / stepsPerCorner;
+        final inv = 1.0 - t;
+        final x = inv * inv * start.dx + 2 * inv * t * curr.dx + t * t * end.dx;
+        final y = inv * inv * start.dy + 2 * inv * t * curr.dy + t * t * end.dy;
+        dense.add(Offset(x, y));
+      }
+
+      final nextPrev = curr;
+      final nextNext = vertices[(i + 2) % n];
+      final nextStart = Offset(
+        next.dx + (nextPrev.dx - next.dx) * cf,
+        next.dy + (nextPrev.dy - next.dy) * cf,
+      );
+      for (var s = 1; s < stepsPerEdge; s++) {
+        final t = s / stepsPerEdge;
+        dense.add(Offset.lerp(end, nextStart, t)!);
+      }
+      // Avoid unused warning on nextNext when computing edge midpoint.
+      if (nextNext.dx.isNaN) break;
+    }
+
+    return _resampleByArcLength(dense);
+  }
+
+  static _NormalizedContour _resampleByArcLength(List<Offset> dense) {
+    final len = dense.length;
+    final cum = List<double>.filled(len + 1, 0.0);
+    for (var i = 1; i <= len; i++) {
+      final a = dense[i - 1];
+      final b = dense[i % len];
+      cum[i] = cum[i - 1] + (b - a).distance;
+    }
+    final total = cum[len];
+    if (total <= 1e-6) {
+      return _NormalizedContour(List.filled(sampleCount, Offset.zero));
+    }
+
+    final resampled = <Offset>[];
+    var seg = 0;
+    for (var i = 0; i < sampleCount; i++) {
+      final targetDist = (i / sampleCount) * total;
+      while (seg < len - 1 && cum[seg + 1] < targetDist) {
+        seg++;
+      }
+      final segLen = cum[seg + 1] - cum[seg];
+      final localT = segLen > 1e-6 ? (targetDist - cum[seg]) / segLen : 0.0;
+      resampled.add(Offset.lerp(dense[seg], dense[(seg + 1) % len], localT)!);
+    }
+
+    // Center & normalize max radius to 1.0 for balanced visual scale.
+    var cx = 0.0;
+    var cy = 0.0;
+    for (final p in resampled) {
+      cx += p.dx;
+      cy += p.dy;
+    }
+    cx /= sampleCount;
+    cy /= sampleCount;
+    var maxR = 0.0;
+    final centered = <Offset>[];
+    for (final p in resampled) {
+      final d = Offset(p.dx - cx, p.dy - cy);
+      if (d.distance > maxR) maxR = d.distance;
+      centered.add(d);
+    }
+    final invR = maxR > 1e-6 ? 1.0 / maxR : 1.0;
+    return _NormalizedContour([
+      for (final p in centered) Offset(p.dx * invR, p.dy * invR),
+    ]);
+  }
+}
+
+final Map<SolariumLoaderShape, _NormalizedContour> _cachedContours = {
+  SolariumLoaderShape.softBurst: _buildStarContour(
+    points: 10,
+    innerRadius: 0.72,
+    rounding: 0.42,
+  ),
+  SolariumLoaderShape.cookie9Sided: _buildStarContour(
+    points: 9,
+    innerRadius: 0.80,
+    rounding: 0.46,
+  ),
+  SolariumLoaderShape.roundedPentagon: _buildRegularPolygonContour(
+    sides: 5,
+    rounding: 0.34,
+  ),
+  SolariumLoaderShape.pill: _buildPillContour(aspect: 1.48),
+  SolariumLoaderShape.roundedTriangle: _buildRegularPolygonContour(
+    sides: 3,
+    rounding: 0.36,
+  ),
+  SolariumLoaderShape.cookie4Sided: _buildStarContour(
+    points: 4,
+    innerRadius: 0.70,
+    rounding: 0.48,
+  ),
+  SolariumLoaderShape.softCircle: _buildOvalContour(rx: 1.0, ry: 0.86),
+};
+
+_NormalizedContour _buildRegularPolygonContour({
+  required int sides,
+  required double rounding,
+}) {
+  final verts = <Offset>[
+    for (var i = 0; i < sides; i++)
+      Offset(
+        math.cos((i / sides) * 2 * math.pi - math.pi / 2),
+        math.sin((i / sides) * 2 * math.pi - math.pi / 2),
+      ),
+  ];
+  return _NormalizedContour.fromPolygonVertices(
+    verts,
+    cornerFraction: rounding,
+  );
+}
+
+_NormalizedContour _buildStarContour({
+  required int points,
+  required double innerRadius,
+  required double rounding,
+}) {
+  final total = points * 2;
+  final verts = <Offset>[
+    for (var i = 0; i < total; i++)
+      Offset(
+        (i.isEven ? 1.0 : innerRadius) *
+            math.cos((i / total) * 2 * math.pi - math.pi / 2),
+        (i.isEven ? 1.0 : innerRadius) *
+            math.sin((i / total) * 2 * math.pi - math.pi / 2),
+      ),
+  ];
+  return _NormalizedContour.fromPolygonVertices(
+    verts,
+    cornerFraction: rounding,
+  );
+}
+
+_NormalizedContour _buildPillContour({required double aspect}) {
+  final r = 0.62;
+  final halfStraight = r * (aspect - 1.0);
+  final dense = <Offset>[];
+  const arcSteps = 40;
+  // Right semicircle (-pi/2 to pi/2)
+  for (var i = 0; i <= arcSteps; i++) {
+    final a = -math.pi / 2 + (i / arcSteps) * math.pi;
+    dense.add(Offset(halfStraight + r * math.cos(a), r * math.sin(a)));
+  }
+  // Left semicircle (pi/2 to 3*pi/2)
+  for (var i = 0; i <= arcSteps; i++) {
+    final a = math.pi / 2 + (i / arcSteps) * math.pi;
+    dense.add(Offset(-halfStraight + r * math.cos(a), r * math.sin(a)));
+  }
+  // Tilt 30 degrees for Material 3 Expressive silhouette dynamism.
+  final cosT = math.cos(-math.pi / 6);
+  final sinT = math.sin(-math.pi / 6);
+  final tilted = [
+    for (final p in dense)
+      Offset(p.dx * cosT - p.dy * sinT, p.dx * sinT + p.dy * cosT),
+  ];
+  return _NormalizedContour._resampleByArcLength(tilted);
+}
+
+_NormalizedContour _buildOvalContour({
+  required double rx,
+  required double ry,
+}) {
+  final dense = <Offset>[
+    for (var i = 0; i < 160; i++)
+      Offset(
+        rx * math.cos((i / 160) * 2 * math.pi),
+        ry * math.sin((i / 160) * 2 * math.pi),
+      ),
+  ];
+  return _NormalizedContour._resampleByArcLength(dense);
+}
+
 class _M3ExpressiveLoadingPainter extends CustomPainter {
   const _M3ExpressiveLoadingPainter({
     required this.progress,
     required this.color,
+    required this.trackColor,
     required this.config,
   });
 
   final double progress;
   final Color color;
+  final Color trackColor;
   final SolariumLoaderConfig config;
-
-  static const int _samples = 180;
-
-  static double _shapeRadius(
-    SolariumLoaderShape shape,
-    double theta,
-    double base,
-    double rounding,
-  ) {
-    final rFactor = rounding.clamp(0.0, 1.5);
-    switch (shape) {
-      case SolariumLoaderShape.softBurst:
-        return base * (0.90 + (0.14 * rFactor) * math.cos(10 * theta));
-      case SolariumLoaderShape.roundedTriangle:
-        final sector = (theta % (2 * math.pi / 3)) - (math.pi / 3);
-        final sharpness = 0.78 + (1.0 - rFactor.clamp(0.0, 1.0)) * 0.18;
-        final tri = 0.72 / math.cos(sector * sharpness);
-        return base * tri;
-      case SolariumLoaderShape.cookie9Sided:
-        return base * (0.93 + (0.10 * rFactor) * math.cos(9 * theta));
-      case SolariumLoaderShape.roundedPentagon:
-        final sector = (theta % (2 * math.pi / 5)) - (math.pi / 5);
-        final sharpness = 0.72 + (1.0 - rFactor.clamp(0.0, 1.0)) * 0.22;
-        final poly = 0.84 / math.cos(sector * sharpness);
-        return base * poly;
-      case SolariumLoaderShape.pill:
-        final c = math.cos(theta);
-        final s = math.sin(theta);
-        final rx = base * 1.12;
-        final ry = base * 0.68;
-        return (rx * ry) / math.sqrt(ry * ry * c * c + rx * rx * s * s);
-      case SolariumLoaderShape.cookie4Sided:
-        return base * (0.92 + (0.15 * rFactor) * math.cos(4 * theta));
-      case SolariumLoaderShape.softCircle:
-        return base * (0.96 + 0.04 * math.cos(2 * theta));
-    }
-  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -956,40 +1164,54 @@ class _M3ExpressiveLoadingPainter extends CustomPainter {
     final step = scaled.floor() % count;
     final localT = scaled - scaled.floor();
 
-    // Spring-damped morph during morphFraction of each beat, then settle hold
-    final morphRaw = (localT / config.morphFraction.clamp(0.1, 1.0)).clamp(
+    final morphRaw = (localT / config.morphFraction.clamp(0.15, 1.0)).clamp(
       0.0,
       1.0,
     );
-    final morph = Curves.easeOutBack.transform(morphRaw);
-    final rotTween = Curves.easeOutCubic.transform(morphRaw);
+    final morph = _expressiveSpring(morphRaw);
+    final rotImpulse = Curves.easeInOutCubic.transform(morphRaw);
 
-    // Continuous drift + equal angular impulse per morph beat
-    final baseAngle =
+    // Gentle continuous global rotation + subtle quarter-turn morph impulse.
+    final angle =
         (progress * 2 * math.pi * config.rotationTurnsPerCycle) +
-        ((step + rotTween) * (2 * math.pi / count));
+        ((step + rotImpulse) * (math.pi / 2));
 
     final center = Offset(size.width / 2, size.height / 2);
-    final baseRadius = size.width * 0.37;
-    final path = Path();
+    final radius = math.min(size.width, size.height) * 0.40;
 
-    final shapeA = shapes[step];
-    final shapeB = shapes[(step + 1) % count];
-    for (int i = 0; i <= _samples; i++) {
-      final theta = (i / _samples) * 2 * math.pi;
-      final rA = _shapeRadius(shapeA, theta, baseRadius, config.cornerRounding);
-      final rB = _shapeRadius(shapeB, theta, baseRadius, config.cornerRounding);
-      final r = rA + (rB - rA) * morph;
-      final worldAngle = theta + baseAngle;
-      final x = center.dx + r * math.cos(worldAngle);
-      final y = center.dy + r * math.sin(worldAngle);
+    if (config.showTrackRing) {
+      canvas.drawCircle(
+        center,
+        math.min(size.width, size.height) * 0.48,
+        Paint()
+          ..color = trackColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, size.width * 0.03)
+          ..isAntiAlias = true,
+      );
+    }
+
+    final contourA = _cachedContours[shapes[step]]!;
+    final contourB = _cachedContours[shapes[(step + 1) % count]]!;
+    final ptsA = contourA.points;
+    final ptsB = contourB.points;
+    final n = _NormalizedContour.sampleCount;
+
+    final path = Path();
+    for (var i = 0; i < n; i++) {
+      final px = ptsA[i].dx + (ptsB[i].dx - ptsA[i].dx) * morph;
+      final py = ptsA[i].dy + (ptsB[i].dy - ptsA[i].dy) * morph;
       if (i == 0) {
-        path.moveTo(x, y);
+        path.moveTo(px * radius, py * radius);
       } else {
-        path.lineTo(x, y);
+        path.lineTo(px * radius, py * radius);
       }
     }
     path.close();
+
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(angle);
 
     final paint = Paint()
       ..color = color
@@ -1003,11 +1225,13 @@ class _M3ExpressiveLoadingPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round;
     }
     canvas.drawPath(path, paint);
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _M3ExpressiveLoadingPainter oldDelegate) =>
       oldDelegate.progress != progress ||
       oldDelegate.color != color ||
+      oldDelegate.trackColor != trackColor ||
       oldDelegate.config != config;
 }

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/solarium_strings.dart';
 import '../models/gallery_models.dart';
+import '../screens/storage_insights_screen.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
 import 'animated_nav_icon.dart';
@@ -18,60 +19,85 @@ Future<void> showStorageInsightsDialog({
   required GalleryController controller,
   required SolariumPalette palette,
 }) async {
-  final albums = controller.visibleAlbums
-      .where((a) => a.sizeBytesMb > 0)
-      .toList()
-    ..sort((a, b) => b.sizeBytesMb.compareTo(a.sizeBytesMb));
-  final totalMb = albums.fold<double>(0, (s, a) => s + a.sizeBytesMb);
-  final videoMb = albums
-      .where((a) => a.isVideoAlbum)
-      .fold<double>(0, (s, a) => s + a.sizeBytesMb);
-  final photoMb = totalMb - videoMb;
-  String fmt(double mb) => mb >= 1024
-      ? '${(mb / 1024).toStringAsFixed(1)} GB'
-      : '${mb.round()} MB';
-  final top = albums.take(6).toList();
+  final breakdown = StorageBreakdown.compute(controller, palette);
+  final totalMb = breakdown.totalMb;
+  final totalItems = breakdown.totalItems;
+  final top = breakdown.largestFolders.take(5).toList();
   final maxMb = top.isEmpty ? 1.0 : top.first.sizeBytesMb;
+  final allTypeRows = <MediaTypeStat>[
+    ...breakdown.types,
+    ...breakdown.extraCategories,
+  ];
 
-  Widget stat(String label, String value, Color dot) => Expanded(
-    child: Row(
-      children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 8),
-        Flexible(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget statBar(MediaTypeStat t, double anim) {
+    final ratio = t.sizeMb > 0 && totalMb > 0
+        ? (t.sizeMb / totalMb).clamp(0.0, 1.0)
+        : (totalItems > 0 && t.count > 0
+              ? (t.count / totalItems).clamp(0.0, 1.0)
+              : 0.0);
+    final trailing = t.sizeMb > 0
+        ? formatStorageMb(t.sizeMb)
+        : (t.count > 0
+              ? '${t.count} item${t.count == 1 ? '' : 's'}'
+              : '0 items');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Text(
-                value,
-                style: TextStyle(
-                  color: palette.textPrimary,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 15,
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: t.color,
+                  shape: BoxShape.circle,
                 ),
               ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${t.label} · ${t.count}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               Text(
-                label,
+                trailing,
                 style: TextStyle(
                   color: palette.textSecondary,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   fontSize: 12,
                 ),
               ),
             ],
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(height: 5),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: ratio * anim,
+              minHeight: 5,
+              color: t.color,
+              backgroundColor: palette.pill,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   await showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
+      backgroundColor: palette.menuSurface,
       title: Text(
         SolariumStrings.tx('Storage Insights'),
         style: TextStyle(
@@ -81,114 +107,123 @@ Future<void> showStorageInsightsDialog({
       ),
       content: SizedBox(
         width: double.maxFinite,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                controller.totalSizeLabel,
-                style: TextStyle(
-                  color: palette.accentSoftText,
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              Text(
-                '${controller.formattedTotalMediaCount} items in your library',
-                style: TextStyle(
-                  color: palette.textSecondary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 14),
-              if (totalMb > 0) ...[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: SizedBox(
-                    height: 10,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: (photoMb * 100).round().clamp(1, 1 << 30),
-                          child: ColoredBox(color: palette.accent),
-                        ),
-                        if (videoMb > 0)
-                          Expanded(
-                            flex: (videoMb * 100).round().clamp(1, 1 << 30),
-                            child: ColoredBox(color: palette.accentSoftText),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    stat(SolariumStrings.tx('Photos'), fmt(photoMb), palette.accent),
-                    stat(SolariumStrings.tx('Videos'), fmt(videoMb), palette.accentSoftText),
-                  ],
-                ),
-                const SizedBox(height: 18),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0.0, end: 1.0),
+          duration: const Duration(milliseconds: 1000),
+          curve: Curves.easeOutCubic,
+          builder: (context, anim, _) => SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  SolariumStrings.tx('LARGEST FOLDERS'),
+                  controller.totalSizeLabel,
                   style: TextStyle(
-                    color: palette.textSecondary,
-                    fontSize: 11.5,
-                    letterSpacing: 0.8,
+                    color: palette.accentSoftText,
+                    fontSize: 30,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
-                const SizedBox(height: 10),
-              ] else
                 Text(
-                  SolariumStrings.tx('No size data yet.'),
-                  style: TextStyle(color: palette.textSecondary),
+                  '${controller.formattedTotalMediaCount} items in your library',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-              for (final a in top)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              a.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                const SizedBox(height: 14),
+                if (totalMb > 0) ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      height: 10,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: anim.clamp(0.0, 1.0),
+                          child: Row(
+                            children: [
+                              for (final t in breakdown.types)
+                                if (t.sizeMb > 0 &&
+                                    t.filterKey != 'screenshots')
+                                  Expanded(
+                                    flex: (t.sizeMb * 100).round().clamp(
+                                      1,
+                                      1 << 30,
+                                    ),
+                                    child: ColoredBox(color: t.color),
+                                  ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${a.displaySize} · ${(a.sizeBytesMb / totalMb * 100).round()}%',
-                            style: TextStyle(
-                              color: palette.textSecondary,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                for (final t in allTypeRows) statBar(t, anim),
+                if (totalMb > 0 && top.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    SolariumStrings.tx('LARGEST FOLDERS'),
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontSize: 11.5,
+                      letterSpacing: 0.8,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (final a in top)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  a.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: palette.textPrimary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${formatStorageMb(a.sizeBytesMb)} · ${(a.sizeBytesMb / totalMb * 100).round()}%',
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: (a.sizeBytesMb / maxMb) * anim,
+                              minHeight: 6,
+                              color: Colors.white,
+                              backgroundColor: palette.pill,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 5),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: a.sizeBytesMb / maxMb,
-                          minHeight: 6,
-                          color: palette.accent,
-                          backgroundColor: palette.pill,
-                        ),
-                      ),
-                    ],
+                    ),
+                ] else if (totalMb <= 0)
+                  Text(
+                    SolariumStrings.tx('No size data yet.'),
+                    style: TextStyle(color: palette.textSecondary),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -542,9 +577,8 @@ Future<void> showMoreOptionsSheet({
                 trailingDot: controller.showNavigationHint,
                 onTap: () {
                   controller.dismissNavigationHint();
-                  Navigator.pop(sheetCtx);
                   showCustomiseNavBarSheet(
-                    context: context,
+                    context: sheetCtx,
                     controller: controller,
                     palette: palette,
                   );

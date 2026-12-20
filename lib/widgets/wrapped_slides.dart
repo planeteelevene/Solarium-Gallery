@@ -16,7 +16,7 @@ class WrappedColors {
   static const ink = Color(0xFF121212);
 }
 
-class WrappedSlideView extends StatelessWidget {
+class WrappedSlideView extends StatefulWidget {
   const WrappedSlideView({
     super.key,
     required this.index,
@@ -57,7 +57,115 @@ class WrappedSlideView extends StatelessWidget {
 
   static Color backgroundFor(int index) => _backgrounds[index % 12];
 
+  @override
+  State<WrappedSlideView> createState() => _WrappedSlideViewState();
+}
+
+class _WrappedSlideViewState extends State<WrappedSlideView>
+    with TickerProviderStateMixin {
+  int get index => widget.index;
+  String get heading => widget.heading;
+  String get heroNumber => widget.heroNumber;
+  String get body => widget.body;
+  List<String> get facts => widget.facts;
+  List<MediaItem> get photos => widget.photos;
+  bool get isSharing => widget.isSharing;
+  VoidCallback? get onShare => widget.onShare;
+  VoidCallback? get onReplay => widget.onReplay;
+
+  static Color backgroundFor(int index) => WrappedSlideView.backgroundFor(index);
+
   static const _ink = WrappedColors.ink;
+
+  late final AnimationController _entryCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 620),
+  );
+  late final AnimationController _ambientCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 6000),
+  );
+  bool _reduceMotion = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion || isSharing) {
+      _entryCtrl.value = 1.0;
+      _ambientCtrl.stop();
+    } else {
+      if (!_entryCtrl.isAnimating && _entryCtrl.value == 0.0) {
+        _entryCtrl.forward();
+      }
+      if (!_ambientCtrl.isAnimating) {
+        _ambientCtrl.repeat();
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant WrappedSlideView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index && !_reduceMotion && !isSharing) {
+      _entryCtrl.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _entryCtrl.dispose();
+    _ambientCtrl.dispose();
+    super.dispose();
+  }
+
+  double get _ambientRad => _ambientCtrl.value * 2 * math.pi;
+
+  Widget _bubblyPop(Widget child, {double dy = 14, double startScale = 0.94}) {
+    if (_reduceMotion || isSharing) return child;
+    return AnimatedBuilder(
+      animation: _entryCtrl,
+      builder: (context, c) {
+        final t = Curves.easeOutBack.transform(_entryCtrl.value);
+        final op = Curves.easeOutCubic.transform(_entryCtrl.value).clamp(0.0, 1.0);
+        return Opacity(
+          opacity: op,
+          child: Transform.translate(
+            offset: Offset(0, (1.0 - t) * dy),
+            child: Transform.scale(
+              scale: startScale + (1.0 - startScale) * t,
+              child: c,
+            ),
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
+  Widget _ambientPulse(Widget child, {double amount = 0.025, double phase = 0}) {
+    if (_reduceMotion || isSharing) return child;
+    return AnimatedBuilder(
+      animation: _ambientCtrl,
+      builder: (context, c) => Transform.scale(
+        scale: 1.0 + math.sin(_ambientRad + phase) * amount,
+        child: c,
+      ),
+      child: child,
+    );
+  }
+
+  Widget _ambientSpin(Widget child, {double amplitude = 0.08, double phase = 0}) {
+    if (_reduceMotion || isSharing) return child;
+    return AnimatedBuilder(
+      animation: _ambientCtrl,
+      builder: (context, c) => Transform.rotate(
+        angle: math.sin(_ambientRad + phase) * amplitude,
+        child: c,
+      ),
+      child: child,
+    );
+  }
 
   TextStyle _t(double size, {FontWeight w = FontWeight.w500, Color? c}) =>
       TextStyle(
@@ -101,7 +209,7 @@ class WrappedSlideView extends StatelessWidget {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 84, 24, 0),
+            padding: const EdgeInsets.fromLTRB(24, 68, 24, 0),
             child: Column(
               children: [
                 Expanded(child: _content(context)),
@@ -207,24 +315,36 @@ class WrappedSlideView extends StatelessWidget {
   }) {
     return LayoutBuilder(
       builder: (context, box) {
-        final side = math.min(box.maxWidth, box.maxHeight * 0.62);
+        final side = math.min(box.maxWidth * 0.88, box.maxHeight * 0.48);
         return Column(
           children: [
-            Expanded(
-              child: Center(
-                child: SizedBox(
-                  width: side,
-                  height: side,
-                  child: ClipRect(
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < schemes.length; i++)
-                          Expanded(
-                            child: ColoredBox(
-                              color: schemes[i].$1,
-                              child: SizedBox.expand(
-                                child: OverflowBox(
-                                  maxHeight: double.infinity,
+            const Spacer(flex: 1),
+            _bubblyPop(
+              SizedBox(
+                width: side,
+                height: side,
+                child: ClipRect(
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < schemes.length; i++)
+                        Expanded(
+                          child: ColoredBox(
+                            color: schemes[i].$1,
+                            child: SizedBox.expand(
+                              child: OverflowBox(
+                                maxHeight: double.infinity,
+                                child: AnimatedBuilder(
+                                  animation: _ambientCtrl,
+                                  builder: (context, c) {
+                                    final drift = _reduceMotion || isSharing
+                                        ? 0.0
+                                        : math.sin(_ambientRad + i * 0.85) *
+                                              (i.isEven ? 6.0 : -6.0);
+                                    return Transform.translate(
+                                      offset: Offset(drift, 0),
+                                      child: c,
+                                    );
+                                  },
                                   child: FittedBox(
                                     fit: BoxFit.fitWidth,
                                     child: Padding(
@@ -248,22 +368,32 @@ class WrappedSlideView extends StatelessWidget {
                               ),
                             ),
                           ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
                 ),
               ),
             ),
-            Text(label, style: _t(17)),
-            const SizedBox(height: 14),
-            Text(bandText, style: _t(26, w: FontWeight.w800)),
-            const SizedBox(height: 22),
-            Text(
-              body,
-              textAlign: TextAlign.center,
-              style: _t(19, w: FontWeight.w500),
+            const SizedBox(height: 24),
+            _bubblyPop(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label, style: _t(17)),
+                  const SizedBox(height: 5),
+                  Text(bandText, style: _t(26, w: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Text(
+                    body,
+                    textAlign: TextAlign.center,
+                    style: _t(19, w: FontWeight.w500),
+                  ),
+                ],
+              ),
+              dy: 18,
+              startScale: 0.96,
             ),
-            const SizedBox(height: 14),
+            const Spacer(flex: 2),
           ],
         );
       },
@@ -346,12 +476,18 @@ class WrappedSlideView extends StatelessWidget {
     required Color inner,
     bool showPhotos = false,
   }) {
-    return Column(
-      children: [
-        Expanded(
-          child: Center(
-            child: AspectRatio(
-              aspectRatio: 1,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final side = math.min(
+          box.maxWidth * 0.92,
+          box.maxHeight * (showPhotos ? 0.44 : 0.50),
+        );
+        return Column(
+          children: [
+            const Spacer(flex: 1),
+            SizedBox(
+              width: side,
+              height: side,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
@@ -368,54 +504,72 @@ class WrappedSlideView extends StatelessWidget {
                   FractionallySizedBox(
                     widthFactor: 0.9,
                     heightFactor: 0.9,
-                    child: CustomPaint(
-                      painter: _ScallopPainter(outer, lobes: 8),
+                    child: _ambientPulse(
+                      CustomPaint(
+                        painter: _ScallopPainter(outer, lobes: 8),
+                      ),
+                      amount: 0.028,
                     ),
                   ),
                   FractionallySizedBox(
                     widthFactor: 0.78,
                     heightFactor: 0.78,
-                    child: CustomPaint(
-                      painter: _StarburstPainter(
-                        inner,
-                        points: 13,
-                        inner: 0.6,
-                        rotation: 0.2,
+                    child: _ambientSpin(
+                      CustomPaint(
+                        painter: _StarburstPainter(
+                          inner,
+                          points: 13,
+                          inner: 0.6,
+                          rotation: 0.2,
+                        ),
                       ),
+                      amplitude: 0.07,
                     ),
                   ),
                   FractionallySizedBox(
                     widthFactor: 0.56,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          heroNumber,
-                          maxLines: 1,
-                          style: _t(34, w: FontWeight.w900),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          body,
-                          textAlign: TextAlign.center,
-                          style: _t(15.5),
-                        ),
-                      ],
+                    child: _bubblyPop(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            heroNumber,
+                            maxLines: 1,
+                            style: _t(34, w: FontWeight.w900),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            body,
+                            textAlign: TextAlign.center,
+                            style: _t(15.5),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        ),
-        if (showPhotos && photos.isNotEmpty)
-          SizedBox(height: 96, child: _photoRow(88)),
-        const SizedBox(height: 6),
-        Text(heading, style: _t(20, w: FontWeight.w800)),
-        const SizedBox(height: 6),
-        Text(facts.join('  ·  '), style: _t(13, w: FontWeight.w700)),
-        const SizedBox(height: 8),
-      ],
+            if (showPhotos && photos.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              SizedBox(height: 92, child: _photoRow(84)),
+            ],
+            const SizedBox(height: 24),
+            _bubblyPop(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(heading, style: _t(20, w: FontWeight.w800)),
+                  const SizedBox(height: 3),
+                  Text(facts.join('  ·  '), style: _t(13, w: FontWeight.w700)),
+                ],
+              ),
+              dy: 16,
+            ),
+            const Spacer(flex: 2),
+          ],
+        );
+      },
     );
   }
 
@@ -445,27 +599,36 @@ class WrappedSlideView extends StatelessWidget {
   }
 
   Widget _polaroid({required String label}) {
-    return Column(
-      children: [
-        Expanded(
-          child: Center(
-            child: AspectRatio(
-              aspectRatio: 1,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final side = math.min(box.maxWidth * 0.90, box.maxHeight * 0.48);
+        return Column(
+          children: [
+            const Spacer(flex: 1),
+            SizedBox(
+              width: side,
+              height: side,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  const CustomPaint(
-                    size: Size.infinite,
-                    painter: _StarburstPainter(
-                      WrappedColors.yellow,
-                      points: 8,
-                      inner: 0.58,
-                      rotation: math.pi / 8,
+                  _ambientPulse(
+                    const CustomPaint(
+                      size: Size.infinite,
+                      painter: _StarburstPainter(
+                        WrappedColors.yellow,
+                        points: 8,
+                        inner: 0.58,
+                        rotation: math.pi / 8,
+                      ),
                     ),
+                    amount: 0.025,
                   ),
-                  const CustomPaint(
-                    size: Size.infinite,
-                    painter: _SpikeRingPainter(WrappedColors.ink),
+                  _ambientSpin(
+                    const CustomPaint(
+                      size: Size.infinite,
+                      painter: _SpikeRingPainter(WrappedColors.ink),
+                    ),
+                    amplitude: 0.06,
                   ),
                   FractionallySizedBox(
                     widthFactor: 0.62,
@@ -478,99 +641,121 @@ class WrappedSlideView extends StatelessWidget {
                   FractionallySizedBox(
                     widthFactor: 0.58,
                     heightFactor: 0.62,
-                    child: Container(
-                      color: Colors.white,
-                      padding: const EdgeInsets.fromLTRB(8, 8, 8, 26),
-                      child: photos.isEmpty
-                          ? const ColoredBox(color: Color(0xFFE3E3E3))
-                          : MediaArtworkTile(
-                              item: photos.first,
-                              showBadges: false,
-                              thumbnailSize: 480,
-                            ),
+                    child: _bubblyPop(
+                      Container(
+                        color: Colors.white,
+                        padding: const EdgeInsets.fromLTRB(8, 8, 8, 26),
+                        child: photos.isEmpty
+                            ? const ColoredBox(color: Color(0xFFE3E3E3))
+                            : MediaArtworkTile(
+                                item: photos.first,
+                                showBadges: false,
+                                thumbnailSize: 480,
+                              ),
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        ),
-        Text(label, style: _t(17)),
-        const SizedBox(height: 6),
-        Text(
-          heroNumber,
-          maxLines: 1,
-          style: _t(40, w: FontWeight.w800),
-        ),
-        const SizedBox(height: 14),
-        Text(body, textAlign: TextAlign.center, style: _t(18)),
-        const SizedBox(height: 10),
-        Text(facts.join('  ·  '), style: _t(13, w: FontWeight.w700)),
-        const SizedBox(height: 8),
-      ],
+            const SizedBox(height: 24),
+            _bubblyPop(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label, style: _t(17)),
+                  const SizedBox(height: 3),
+                  Text(
+                    heroNumber,
+                    maxLines: 1,
+                    style: _t(40, w: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(body, textAlign: TextAlign.center, style: _t(18)),
+                  const SizedBox(height: 6),
+                  Text(facts.join('  ·  '), style: _t(13, w: FontWeight.w700)),
+                ],
+              ),
+              dy: 18,
+            ),
+            const Spacer(flex: 2),
+          ],
+        );
+      },
     );
   }
 
   Widget _blackBurst() {
-    return Column(
-      children: [
-        Expanded(
-          child: Center(
-            child: AspectRatio(
-              aspectRatio: 1,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final side = math.min(box.maxWidth * 0.94, box.maxHeight * 0.56);
+        return Column(
+          children: [
+            const Spacer(flex: 1),
+            SizedBox(
+              width: side,
+              height: side,
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  const CustomPaint(
-                    size: Size.infinite,
-                    painter: _ScallopPainter(WrappedColors.ink, lobes: 6),
+                  _ambientPulse(
+                    const CustomPaint(
+                      size: Size.infinite,
+                      painter: _ScallopPainter(WrappedColors.ink, lobes: 6),
+                    ),
+                    amount: 0.024,
                   ),
                   FractionallySizedBox(
                     widthFactor: 0.88,
                     heightFactor: 0.88,
-                    child: const CustomPaint(
-                      painter: _StarburstPainter(
-                        WrappedColors.pink,
-                        points: 11,
-                        inner: 0.62,
-                        rotation: 0.35,
+                    child: _ambientSpin(
+                      const CustomPaint(
+                        painter: _StarburstPainter(
+                          WrappedColors.pink,
+                          points: 11,
+                          inner: 0.62,
+                          rotation: 0.35,
+                        ),
                       ),
+                      amplitude: 0.07,
                     ),
                   ),
                   FractionallySizedBox(
                     widthFactor: 0.54,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          heroNumber,
-                          maxLines: 1,
-                          style: _t(38, w: FontWeight.w900),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          heading,
-                          textAlign: TextAlign.center,
-                          style: _t(19, w: FontWeight.w800),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          body,
-                          textAlign: TextAlign.center,
-                          style: _t(14),
-                        ),
-                      ],
+                    child: _bubblyPop(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            heroNumber,
+                            maxLines: 1,
+                            style: _t(38, w: FontWeight.w900),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            heading,
+                            textAlign: TextAlign.center,
+                            style: _t(19, w: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            body,
+                            textAlign: TextAlign.center,
+                            style: _t(14),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(facts.join('  ·  '), style: _t(13, w: FontWeight.w700)),
-        const SizedBox(height: 8),
-      ],
+            const SizedBox(height: 24),
+            Text(facts.join('  ·  '), style: _t(13, w: FontWeight.w700)),
+            const Spacer(flex: 2),
+          ],
+        );
+      },
     );
   }
 
@@ -604,12 +789,15 @@ class WrappedSlideView extends StatelessWidget {
           top: 150,
           width: 210,
           height: 210,
-          child: const CustomPaint(
-            painter: _StarburstPainter(
-              WrappedColors.purple,
-              points: 14,
-              inner: 0.28,
+          child: _ambientSpin(
+            const CustomPaint(
+              painter: _StarburstPainter(
+                WrappedColors.purple,
+                points: 14,
+                inner: 0.28,
+              ),
             ),
+            amplitude: 0.08,
           ),
         ),
         Column(
@@ -620,7 +808,7 @@ class WrappedSlideView extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               child: Text(heading, style: _t(22, w: FontWeight.w800)),
             ),
-            const SizedBox(height: 36),
+            const SizedBox(height: 18),
             Container(
               color: WrappedColors.coral,
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -631,7 +819,7 @@ class WrappedSlideView extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 8),
             Container(
               color: WrappedColors.coral,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -696,6 +884,7 @@ class WrappedSlideView extends StatelessWidget {
             ? Column(
                 children: [
                   Expanded(
+                    flex: 5,
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -708,32 +897,40 @@ class WrappedSlideView extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const Positioned(
+                        Positioned(
                           left: 4,
                           top: 10,
-                          child: _Sparkle(WrappedColors.yellow, 22),
+                          child: _ambientPulse(
+                            const _Sparkle(WrappedColors.yellow, 22),
+                            amount: 0.14,
+                            phase: 0.0,
+                          ),
                         ),
-                        const Positioned(
+                        Positioned(
                           right: 6,
                           bottom: 14,
-                          child: _Sparkle(WrappedColors.yellow, 16),
+                          child: _ambientPulse(
+                            const _Sparkle(WrappedColors.yellow, 16),
+                            amount: 0.16,
+                            phase: 1.6,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 12),
                   Text(
                     heroNumber,
                     maxLines: 1,
                     style: _t(30, w: FontWeight.w800),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Text(
                     body,
                     textAlign: TextAlign.center,
                     style: _t(15),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -749,12 +946,13 @@ class WrappedSlideView extends StatelessWidget {
                       style: _t(14, w: FontWeight.w900),
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   Text(
                     'Saving · Archiving · Volume · Everything',
                     textAlign: TextAlign.center,
                     style: _t(11.5, w: FontWeight.w600),
                   ),
+                  const Spacer(flex: 2),
                 ],
               )
             : null,
