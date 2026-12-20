@@ -1016,21 +1016,19 @@ class MainActivity : FlutterFragmentActivity() {
         runOnUiThread {
             try {
                 val manager = BiometricManager.from(this)
-                val strongOrCredential =
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                val canStrong = manager.canAuthenticate(strongOrCredential)
+                val canStrong = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                val canWeak = manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
                 val authenticators = when {
-                    canStrong == BiometricManager.BIOMETRIC_SUCCESS -> strongOrCredential
-                    manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
-                        BiometricManager.BIOMETRIC_SUCCESS ->
+                    canStrong == BiometricManager.BIOMETRIC_SUCCESS ->
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG
+                    canWeak == BiometricManager.BIOMETRIC_SUCCESS ->
                         BiometricManager.Authenticators.BIOMETRIC_WEAK
                     else -> {
                         val message = when (canStrong) {
                             BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
-                                "No fingerprint or biometric enrolled on this device."
+                                "No fingerprint enrolled on this device. Use PIN instead."
                             BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
-                                "No biometric hardware available on this device."
+                                "No biometric hardware available. Use PIN instead."
                             BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
                                 "Biometric hardware is currently unavailable."
                             else -> "Biometric authentication is unavailable."
@@ -1077,13 +1075,16 @@ class MainActivity : FlutterFragmentActivity() {
                             errString: CharSequence
                         ) {
                             super.onAuthenticationError(errorCode, errString)
-                            val cancelled = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
-                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                                errorCode == BiometricPrompt.ERROR_CANCELED
+                            val status = when (errorCode) {
+                                BiometricPrompt.ERROR_NEGATIVE_BUTTON -> "use_pin"
+                                BiometricPrompt.ERROR_USER_CANCELED,
+                                BiometricPrompt.ERROR_CANCELED -> "cancelled"
+                                else -> "error"
+                            }
                             replyOnce(
                                 mapOf(
                                     "authenticated" to false,
-                                    "status" to if (cancelled) "cancelled" else "error",
+                                    "status" to status,
                                     "code" to errorCode,
                                     "message" to errString.toString()
                                 )
@@ -1097,14 +1098,13 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 )
 
-                val infoBuilder = BiometricPrompt.PromptInfo.Builder()
+                val promptInfo = BiometricPrompt.PromptInfo.Builder()
                     .setTitle(title)
                     .setSubtitle(subtitle)
                     .setAllowedAuthenticators(authenticators)
-                if ((authenticators and BiometricManager.Authenticators.DEVICE_CREDENTIAL) == 0) {
-                    infoBuilder.setNegativeButtonText("Use PIN")
-                }
-                prompt.authenticate(infoBuilder.build())
+                    .setNegativeButtonText("Use PIN")
+                    .build()
+                prompt.authenticate(promptInfo)
             } catch (e: Exception) {
                 result.success(
                     mapOf(

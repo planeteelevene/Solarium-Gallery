@@ -869,6 +869,83 @@ class GalleryController extends ChangeNotifier {
           );
       }
     } catch (_) {}
+    migrateLegacyVaultItems();
+  }
+
+  /// Automatically groups any legacy Vault items that carry `sourceAlbumId`
+  /// metadata into a matching `VaultAlbumGroup` without wiping ungrouped items.
+  void migrateLegacyVaultItems() {
+    if (_vaultItems.isEmpty) return;
+    final groupedBatches = _vaultAlbumGroups
+        .map((g) => g.vaultBatchId)
+        .toSet();
+    final groupedIds = <String>{};
+    for (final g in _vaultAlbumGroups) {
+      groupedIds.addAll(g.itemIds);
+    }
+    final bySource = <String, List<MediaItem>>{};
+    for (final item in _vaultItems) {
+      final alreadyGrouped =
+          (item.vaultBatchId != null &&
+              groupedBatches.contains(item.vaultBatchId)) ||
+          groupedIds.contains(item.id);
+      if (alreadyGrouped) continue;
+      final src = item.sourceAlbumId?.trim();
+      if (src != null && src.isNotEmpty) {
+        bySource.putIfAbsent(src, () => []).add(item);
+      }
+    }
+    if (bySource.isEmpty) return;
+    var changed = false;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final entry in bySource.entries) {
+      final srcId = entry.key;
+      final items = entry.value;
+      final album = findAlbumById(srcId);
+      final title = album?.title ??
+          srcId
+              .replaceFirst(RegExp(r'^(folder:|custom_album_|custom_)'), '')
+              .split('/')
+              .where((s) => s.trim().isNotEmpty)
+              .lastOrNull ??
+          'Locked folder';
+      final batchId = 'vault_legacy_${srcId.hashCode.abs()}';
+      final existingIdx = _vaultAlbumGroups.indexWhere(
+        (g) => g.vaultBatchId == batchId || g.originalAlbumId == srcId,
+      );
+      if (existingIdx != -1) {
+        final g = _vaultAlbumGroups[existingIdx];
+        final mergedIds = <String>{
+          ...g.itemIds,
+          ...items.map((m) => m.id),
+        }.toList();
+        _vaultAlbumGroups[existingIdx] = g.copyWith(
+          itemIds: mergedIds,
+          itemCount: mergedIds.length,
+        );
+      } else {
+        _vaultAlbumGroups.add(
+          VaultAlbumGroup(
+            vaultBatchId: batchId,
+            originalAlbumId: srcId,
+            title: title,
+            relativePath: album?.relativePath,
+            coverPath: album?.coverOverridePath ?? album?.cachedCoverPath,
+            coverAssetId: items.first.assetEntity?.id,
+            itemCount: items.length,
+            displaySize: '${items.length} items',
+            sizeBytesMb: 0.0,
+            lockedAtMs: nowMs,
+            itemIds: items.map((m) => m.id).toList(),
+          ),
+        );
+      }
+      changed = true;
+    }
+    if (changed) {
+      _persistVaultAlbumGroups();
+      notifyListeners();
+    }
   }
 
   void _pruneVaultAlbumGroups({Set<String>? removedItemIds}) {

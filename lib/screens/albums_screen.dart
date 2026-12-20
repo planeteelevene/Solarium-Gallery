@@ -560,7 +560,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       return true;
     }
 
-    Future<bool> tryBiometric({bool showFeedback = true}) async {
+    Future<String> tryBiometric({bool showFeedback = true}) async {
       try {
         final raw = await const MethodChannel(
           'solarium/device_storage',
@@ -568,11 +568,10 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
           'title': title,
           'subtitle': subtitle,
         });
-        if (raw is bool) return raw;
+        if (raw is bool) return raw ? 'success' : 'cancelled';
         if (raw is Map) {
-          final authOk = raw['authenticated'] == true;
-          if (authOk) return true;
-          final status = raw['status']?.toString() ?? '';
+          if (raw['authenticated'] == true) return 'success';
+          final status = raw['status']?.toString() ?? 'error';
           final msg = raw['message']?.toString();
           if (showFeedback &&
               mounted &&
@@ -581,22 +580,36 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
               msg.isNotEmpty) {
             showSolariumToast(context, msg);
           }
-          return false;
+          return status;
         }
-        return false;
+        return 'unavailable';
       } catch (_) {
         if (showFeedback && mounted) {
-          showSolariumToast(context, 'Biometric authentication unavailable');
+          showSolariumToast(
+            context,
+            'Biometric authentication unavailable. Use PIN instead.',
+          );
         }
-        return false;
+        return 'unavailable';
       }
     }
 
     if (wantsBio) {
-      if (await tryBiometric()) return true;
+      final status = await tryBiometric();
+      if (status == 'success') return true;
+      // Only open PIN automatically when user explicitly tapped "Use PIN"
+      // or biometrics are unavailable/unenrolled.
+      if (status == 'cancelled') return false;
+      if (status != 'use_pin' && status != 'unavailable') return false;
     }
     if (!mounted) return false;
     if (!hasPin) {
+      if (wantsBio) {
+        showSolariumToast(
+          context,
+          'Set a Vault PIN in Privacy & Vault to use PIN fallback.',
+        );
+      }
       return false;
     }
     return showMorphingVaultPinDialog(
@@ -604,7 +617,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
       palette: palette,
       expectedPin: pin,
       allowBiometricFallback: wantsBio,
-      onBiometricTap: () => tryBiometric(showFeedback: true),
+      onBiometricTap: () async => (await tryBiometric()) == 'success',
     );
   }
 
@@ -4237,7 +4250,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             child: Padding(
                               padding: const EdgeInsets.only(bottom: 8),
                               child: Text(
-                                'LOCKED ITEMS',
+                                'LEGACY / UNGROUPED',
                                 style: TextStyle(
                                   color: palette.textSecondary,
                                   fontSize: 11,

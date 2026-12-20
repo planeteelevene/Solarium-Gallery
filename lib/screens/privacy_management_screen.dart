@@ -9,58 +9,450 @@ import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
 import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
+import '../widgets/vault_pin_dialog.dart';
 
-class VaultScreen extends StatelessWidget {
+Future<bool> _authenticateVaultFolder(
+  BuildContext context,
+  GalleryController ctrl,
+  SolariumPalette palette, {
+  String title = 'Unlock Vault',
+  String subtitle = 'Use your fingerprint to unlock',
+}) async {
+  final pin = ctrl.settings.vaultPin;
+  final hasPin = pin != null && pin.isNotEmpty;
+  final wantsBio = ctrl.settings.vaultUseBiometric;
+  if (!ctrl.settings.vaultProtectionEnabled && !wantsBio) return true;
+
+  Future<String> tryBiometric() async {
+    try {
+      final raw = await const MethodChannel(
+        'solarium/device_storage',
+      ).invokeMethod<dynamic>('authenticateBiometric', {
+        'title': title,
+        'subtitle': subtitle,
+      });
+      if (raw is bool) return raw ? 'success' : 'cancelled';
+      if (raw is Map) {
+        if (raw['authenticated'] == true) return 'success';
+        final status = raw['status']?.toString() ?? 'error';
+        final msg = raw['message']?.toString();
+        if (context.mounted &&
+            (status == 'unavailable' || status == 'error') &&
+            msg != null &&
+            msg.isNotEmpty) {
+          _showToast(context, msg);
+        }
+        return status;
+      }
+      return 'unavailable';
+    } catch (_) {
+      if (context.mounted) {
+        _showToast(
+          context,
+          'Biometric authentication unavailable. Use PIN instead.',
+        );
+      }
+      return 'unavailable';
+    }
+  }
+
+  if (wantsBio) {
+    final status = await tryBiometric();
+    if (status == 'success') return true;
+    if (status == 'cancelled') return false;
+    if (status != 'use_pin' && status != 'unavailable') return false;
+  }
+  if (!context.mounted) return false;
+  if (!hasPin) return false;
+  return showMorphingVaultPinDialog(
+    context: context,
+    palette: palette,
+    expectedPin: pin,
+    allowBiometricFallback: wantsBio,
+    onBiometricTap: () async => (await tryBiometric()) == 'success',
+  );
+}
+
+class VaultScreen extends StatefulWidget {
   const VaultScreen({super.key, required this.controller});
 
   final GalleryController controller;
 
   @override
+  State<VaultScreen> createState() => _VaultScreenState();
+}
+
+class _VaultScreenState extends State<VaultScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.controller.migrateLegacyVaultItems();
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final palette = SolariumPalette.fromSettings(
-      controller.settings,
+      widget.controller.settings,
       MediaQuery.platformBrightnessOf(context),
     );
     return _PrivacyScaffold(
       title: 'Vault',
       palette: palette,
       child: ListenableBuilder(
-        listenable: controller,
+        listenable: widget.controller,
         builder: (context, _) {
-          final items = controller.vaultItems;
-          if (items.isEmpty) {
+          final groups = widget.controller.vaultAlbumGroups;
+          final looseItems = widget.controller.looseVaultItems;
+          if (groups.isEmpty && looseItems.isEmpty) {
             return _PrivacyEmptyState(
               palette: palette,
               icon: Icons.lock_open_rounded,
               title: 'Vault is empty',
-              subtitle: 'Vaulted photos and videos will appear here.',
+              subtitle: 'Locked albums and photos will appear here.',
             );
           }
-          return ListView.separated(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (context, index) => _VaultItemCard(
-              item: items[index],
-              palette: palette,
-              onRestore: () {
-                HapticFeedback.lightImpact();
-                controller.restoreFromVault({items[index].id});
-                _showToast(context, 'Item restored from Vault');
-              },
-              onDelete: () async {
-                HapticFeedback.lightImpact();
-                final deleted = await controller.permanentlyDeleteVaultItems({
-                  items[index].id,
-                });
-                if (context.mounted && deleted) {
-                  _showToast(context, 'Item permanently deleted');
-                }
-              },
-            ),
+          return CustomScrollView(
+            slivers: [
+              if (groups.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                    child: Text(
+                      'LOCKED FOLDERS',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  sliver: SliverList.separated(
+                    itemCount: groups.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final group = groups[index];
+                      final groupItems = widget.controller.vaultItemsForGroup(
+                        group.vaultBatchId,
+                      );
+                      final count = groupItems.isNotEmpty
+                          ? groupItems.length
+                          : group.itemCount;
+                      final cover = groupItems.isNotEmpty
+                          ? groupItems.first
+                          : null;
+                      return Material(
+                        color: palette.elevated,
+                        borderRadius: BorderRadius.circular(18),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () async {
+                            final ok = await _authenticateVaultFolder(
+                              context,
+                              widget.controller,
+                              palette,
+                              title: 'Unlock "${group.title}"',
+                              subtitle:
+                                  'Use fingerprint to browse this locked folder',
+                            );
+                            if (!ok || !context.mounted) return;
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => _SettingsVaultFolderScreen(
+                                  controller: widget.controller,
+                                  palette: palette,
+                                  group: group,
+                                ),
+                              ),
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: SizedBox(
+                                    width: 56,
+                                    height: 56,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        if (cover != null)
+                                          MediaArtworkTile(
+                                            item: cover,
+                                            showBadges: false,
+                                            thumbnailSize: 220,
+                                          )
+                                        else
+                                          Container(
+                                            color: palette.background,
+                                            child: Icon(
+                                              Icons.folder_outlined,
+                                              color: palette.textSecondary,
+                                            ),
+                                          ),
+                                        Container(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.42,
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: const Icon(
+                                            Icons.lock_rounded,
+                                            color: Colors.white,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        group.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: palette.textPrimary,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '$count ${count == 1 ? 'item' : 'items'} · ${group.displaySize}',
+                                        style: TextStyle(
+                                          color: palette.textSecondary,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Restore folder',
+                                  onPressed: () async {
+                                    final ok = await _authenticateVaultFolder(
+                                      context,
+                                      widget.controller,
+                                      palette,
+                                      title: 'Restore "${group.title}"',
+                                      subtitle:
+                                          'Use fingerprint to restore this folder',
+                                    );
+                                    if (!ok || !context.mounted) return;
+                                    widget.controller.restoreVaultAlbumGroup(
+                                      group.vaultBatchId,
+                                    );
+                                    _showToast(
+                                      context,
+                                      'Restored "${group.title}" from Vault',
+                                    );
+                                  },
+                                  icon: Icon(
+                                    Icons.lock_open_rounded,
+                                    color: palette.accentSoftText,
+                                    size: 21,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              if (looseItems.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
+                    child: Text(
+                      'LEGACY / UNGROUPED',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                  ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+                  sliver: SliverList.separated(
+                    itemCount: looseItems.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) => _VaultItemCard(
+                      item: looseItems[index],
+                      palette: palette,
+                      onRestore: () {
+                        HapticFeedback.lightImpact();
+                        widget.controller.restoreFromVault({
+                          looseItems[index].id,
+                        });
+                        _showToast(context, 'Item restored from Vault');
+                      },
+                      onDelete: () async {
+                        HapticFeedback.lightImpact();
+                        final deleted = await widget.controller
+                            .permanentlyDeleteVaultItems({
+                              looseItems[index].id,
+                            });
+                        if (context.mounted && deleted) {
+                          _showToast(context, 'Item permanently deleted');
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ] else
+                const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            ],
           );
         },
       ),
+    );
+  }
+}
+
+class _SettingsVaultFolderScreen extends StatelessWidget {
+  const _SettingsVaultFolderScreen({
+    required this.controller,
+    required this.palette,
+    required this.group,
+  });
+
+  final GalleryController controller;
+  final SolariumPalette palette;
+  final VaultAlbumGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final items = controller.vaultItemsForGroup(group.vaultBatchId);
+        final count = items.isNotEmpty ? items.length : group.itemCount;
+        return Scaffold(
+          backgroundColor: palette.background,
+          appBar: AppBar(
+            backgroundColor: palette.background,
+            surfaceTintColor: Colors.transparent,
+            foregroundColor: palette.textPrimary,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  group.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '$count ${count == 1 ? 'item' : 'items'} · ${group.displaySize}',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Restore folder',
+                onPressed: () {
+                  controller.restoreVaultAlbumGroup(group.vaultBatchId);
+                  _showToast(context, 'Restored "${group.title}" from Vault');
+                  Navigator.of(context).pop();
+                },
+                icon: Icon(
+                  Icons.lock_open_rounded,
+                  color: palette.accentSoftText,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete permanently',
+                onPressed: () async {
+                  final confirmed = await showSolariumDeleteConfirmation(
+                    context: context,
+                    palette: palette,
+                    title: 'Delete "${group.title}" permanently?',
+                    message:
+                        '$count ${count == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis cannot be undone.',
+                    confirmLabel: 'Delete permanently',
+                  );
+                  if (!confirmed || !context.mounted) return;
+                  final ok = await controller.permanentlyDeleteVaultAlbumGroup(
+                    group.vaultBatchId,
+                  );
+                  if (!context.mounted) return;
+                  _showToast(
+                    context,
+                    ok
+                        ? 'Deleted "${group.title}" permanently'
+                        : 'Could not delete "${group.title}"',
+                  );
+                  if (ok) Navigator.of(context).pop();
+                },
+                icon: const Icon(
+                  Icons.delete_forever_outlined,
+                  color: Color(0xFFFF8A80),
+                ),
+              ),
+            ],
+          ),
+          body: items.isEmpty
+              ? Center(
+                  child: Text(
+                    'No remaining items in this locked folder.',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) => _VaultItemCard(
+                    item: items[index],
+                    palette: palette,
+                    onRestore: () {
+                      HapticFeedback.lightImpact();
+                      controller.restoreFromVault({items[index].id});
+                      _showToast(context, 'Item restored from Vault');
+                    },
+                    onDelete: () async {
+                      HapticFeedback.lightImpact();
+                      final deleted = await controller
+                          .permanentlyDeleteVaultItems({items[index].id});
+                      if (context.mounted && deleted) {
+                        _showToast(context, 'Item permanently deleted');
+                      }
+                    },
+                  ),
+                ),
+        );
+      },
     );
   }
 }
