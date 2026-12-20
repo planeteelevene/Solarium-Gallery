@@ -41,6 +41,7 @@ android {
 
 dependencies {
     implementation("androidx.media:media:1.7.0")
+    implementation("androidx.biometric:biometric:1.1.0")
     // flutter_local_notifications uses Java 8+ APIs on Android. Keep the
     // desugared library explicit so release AAR metadata checks pass.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")

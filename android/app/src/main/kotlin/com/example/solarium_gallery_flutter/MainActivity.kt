@@ -30,10 +30,12 @@ import android.os.Environment
 import android.util.Rational
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -46,7 +48,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     companion object {
         private const val CHANNEL = "solarium/device_storage"
         private const val MEDIA_SESSION_CHANNEL = "solarium/media_session"
@@ -151,6 +153,12 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "checkPermissions" -> {
                         result.success(getPermissionSnapshot())
+                    }
+                    "authenticateBiometric" -> {
+                        val title = call.argument<String>("title") ?: "Unlock Vault"
+                        val subtitle = call.argument<String>("subtitle")
+                            ?: "Use your fingerprint or device credential to unlock"
+                        authenticateWithBiometricPrompt(title, subtitle, result)
                     }
                     "getThumbCacheDir" -> {
                         val dir = File(cacheDir, "solarium_thumbs").apply { if (!exists()) mkdirs() }
@@ -998,6 +1006,115 @@ class MainActivity : FlutterActivity() {
             )
         }
         return deleted
+    }
+
+    private fun authenticateWithBiometricPrompt(
+        title: String,
+        subtitle: String,
+        result: MethodChannel.Result
+    ) {
+        runOnUiThread {
+            try {
+                val manager = BiometricManager.from(this)
+                val strongOrCredential =
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                val canStrong = manager.canAuthenticate(strongOrCredential)
+                val authenticators = when {
+                    canStrong == BiometricManager.BIOMETRIC_SUCCESS -> strongOrCredential
+                    manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                        BiometricManager.BIOMETRIC_SUCCESS ->
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK
+                    else -> {
+                        val message = when (canStrong) {
+                            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                                "No fingerprint or biometric enrolled on this device."
+                            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
+                                "No biometric hardware available on this device."
+                            BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                                "Biometric hardware is currently unavailable."
+                            else -> "Biometric authentication is unavailable."
+                        }
+                        result.success(
+                            mapOf(
+                                "authenticated" to false,
+                                "status" to "unavailable",
+                                "code" to canStrong,
+                                "message" to message
+                            )
+                        )
+                        return@runOnUiThread
+                    }
+                }
+
+                var replied = false
+                fun replyOnce(payload: Map<String, Any?>) {
+                    if (!replied) {
+                        replied = true
+                        result.success(payload)
+                    }
+                }
+
+                val executor = ContextCompat.getMainExecutor(this)
+                val prompt = BiometricPrompt(
+                    this,
+                    executor,
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(
+                            authResult: BiometricPrompt.AuthenticationResult
+                        ) {
+                            super.onAuthenticationSucceeded(authResult)
+                            replyOnce(
+                                mapOf(
+                                    "authenticated" to true,
+                                    "status" to "success"
+                                )
+                            )
+                        }
+
+                        override fun onAuthenticationError(
+                            errorCode: Int,
+                            errString: CharSequence
+                        ) {
+                            super.onAuthenticationError(errorCode, errString)
+                            val cancelled = errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                                errorCode == BiometricPrompt.ERROR_CANCELED
+                            replyOnce(
+                                mapOf(
+                                    "authenticated" to false,
+                                    "status" to if (cancelled) "cancelled" else "error",
+                                    "code" to errorCode,
+                                    "message" to errString.toString()
+                                )
+                            )
+                        }
+
+                        override fun onAuthenticationFailed() {
+                            super.onAuthenticationFailed()
+                            // Allow the system dialog to stay open for retries.
+                        }
+                    }
+                )
+
+                val infoBuilder = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title)
+                    .setSubtitle(subtitle)
+                    .setAllowedAuthenticators(authenticators)
+                if ((authenticators and BiometricManager.Authenticators.DEVICE_CREDENTIAL) == 0) {
+                    infoBuilder.setNegativeButtonText("Use PIN")
+                }
+                prompt.authenticate(infoBuilder.build())
+            } catch (e: Exception) {
+                result.success(
+                    mapOf(
+                        "authenticated" to false,
+                        "status" to "error",
+                        "message" to (e.message ?: "Biometric authentication failed.")
+                    )
+                )
+            }
+        }
     }
 
     private fun setMediaTrashedDirectly(

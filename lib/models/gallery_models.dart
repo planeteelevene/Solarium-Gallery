@@ -92,6 +92,7 @@ class MediaItem {
     this.assetEntity,
     this.sourceAlbumId,
     this.trashBatchId,
+    this.vaultBatchId,
     this.sizeLabel = '1.2 MB',
   });
 
@@ -110,6 +111,7 @@ class MediaItem {
   final AssetEntity? assetEntity;
   final String? sourceAlbumId;
   final String? trashBatchId;
+  final String? vaultBatchId;
   final String sizeLabel;
 
   MediaItem copyWith({
@@ -118,6 +120,7 @@ class MediaItem {
     bool? isHidden,
     String? sourceAlbumId,
     String? trashBatchId,
+    String? vaultBatchId,
     int? artVariant,
     List<Color>? palette,
   }) {
@@ -137,7 +140,90 @@ class MediaItem {
       assetEntity: assetEntity,
       sourceAlbumId: sourceAlbumId ?? this.sourceAlbumId,
       trashBatchId: trashBatchId ?? this.trashBatchId,
+      vaultBatchId: vaultBatchId ?? this.vaultBatchId,
       sizeLabel: sizeLabel,
+    );
+  }
+}
+
+class VaultAlbumGroup {
+  const VaultAlbumGroup({
+    required this.vaultBatchId,
+    required this.originalAlbumId,
+    required this.title,
+    this.relativePath,
+    this.coverPath,
+    this.coverAssetId,
+    required this.itemCount,
+    required this.displaySize,
+    required this.sizeBytesMb,
+    required this.lockedAtMs,
+    this.itemIds = const [],
+  });
+
+  final String vaultBatchId;
+  final String originalAlbumId;
+  final String title;
+  final String? relativePath;
+  final String? coverPath;
+  final String? coverAssetId;
+  final int itemCount;
+  final String displaySize;
+  final double sizeBytesMb;
+  final int lockedAtMs;
+  final List<String> itemIds;
+
+  VaultAlbumGroup copyWith({
+    int? itemCount,
+    String? displaySize,
+    double? sizeBytesMb,
+    List<String>? itemIds,
+  }) {
+    return VaultAlbumGroup(
+      vaultBatchId: vaultBatchId,
+      originalAlbumId: originalAlbumId,
+      title: title,
+      relativePath: relativePath,
+      coverPath: coverPath,
+      coverAssetId: coverAssetId,
+      itemCount: itemCount ?? this.itemCount,
+      displaySize: displaySize ?? this.displaySize,
+      sizeBytesMb: sizeBytesMb ?? this.sizeBytesMb,
+      lockedAtMs: lockedAtMs,
+      itemIds: itemIds ?? this.itemIds,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'vaultBatchId': vaultBatchId,
+    'originalAlbumId': originalAlbumId,
+    'title': title,
+    if (relativePath != null) 'relativePath': relativePath,
+    if (coverPath != null) 'coverPath': coverPath,
+    if (coverAssetId != null) 'coverAssetId': coverAssetId,
+    'itemCount': itemCount,
+    'displaySize': displaySize,
+    'sizeBytesMb': sizeBytesMb,
+    'lockedAtMs': lockedAtMs,
+    'itemIds': itemIds,
+  };
+
+  factory VaultAlbumGroup.fromJson(Map<String, dynamic> json) {
+    final rawIds = json['itemIds'];
+    return VaultAlbumGroup(
+      vaultBatchId: (json['vaultBatchId'] ?? '').toString(),
+      originalAlbumId: (json['originalAlbumId'] ?? '').toString(),
+      title: (json['title'] ?? 'Locked album').toString(),
+      relativePath: json['relativePath']?.toString(),
+      coverPath: json['coverPath']?.toString(),
+      coverAssetId: json['coverAssetId']?.toString(),
+      itemCount: (json['itemCount'] as num?)?.toInt() ?? 0,
+      displaySize: (json['displaySize'] ?? '0 MB').toString(),
+      sizeBytesMb: (json['sizeBytesMb'] as num?)?.toDouble() ?? 0.0,
+      lockedAtMs: (json['lockedAtMs'] as num?)?.toInt() ?? 0,
+      itemIds: rawIds is List
+          ? rawIds.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+          : const [],
     );
   }
 }

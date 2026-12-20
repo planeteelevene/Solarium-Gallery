@@ -549,34 +549,62 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
 
   Future<bool> _authenticateForVaultLock(
     GalleryController ctrl,
-    SolariumPalette palette,
-  ) async {
+    SolariumPalette palette, {
+    String title = 'Unlock Vault',
+    String subtitle = 'Use your fingerprint or device credential to unlock',
+  }) async {
     final pin = ctrl.settings.vaultPin;
-    if (!ctrl.settings.vaultProtectionEnabled || pin == null || pin.isEmpty) {
+    final hasPin = pin != null && pin.isNotEmpty;
+    final wantsBio = ctrl.settings.vaultUseBiometric;
+    if (!ctrl.settings.vaultProtectionEnabled && !wantsBio) {
       return true;
     }
 
-    Future<bool> tryBiometric() async {
+    Future<bool> tryBiometric({bool showFeedback = true}) async {
       try {
-        final bioOk = await const MethodChannel(
+        final raw = await const MethodChannel(
           'solarium/device_storage',
-        ).invokeMethod<bool>('authenticateBiometric');
-        return bioOk == true;
+        ).invokeMethod<dynamic>('authenticateBiometric', {
+          'title': title,
+          'subtitle': subtitle,
+        });
+        if (raw is bool) return raw;
+        if (raw is Map) {
+          final authOk = raw['authenticated'] == true;
+          if (authOk) return true;
+          final status = raw['status']?.toString() ?? '';
+          final msg = raw['message']?.toString();
+          if (showFeedback &&
+              mounted &&
+              (status == 'unavailable' || status == 'error') &&
+              msg != null &&
+              msg.isNotEmpty) {
+            showSolariumToast(context, msg);
+          }
+          return false;
+        }
+        return false;
       } catch (_) {
+        if (showFeedback && mounted) {
+          showSolariumToast(context, 'Biometric authentication unavailable');
+        }
         return false;
       }
     }
 
-    if (ctrl.settings.vaultUseBiometric) {
+    if (wantsBio) {
       if (await tryBiometric()) return true;
     }
     if (!mounted) return false;
+    if (!hasPin) {
+      return false;
+    }
     return showMorphingVaultPinDialog(
       context: context,
       palette: palette,
       expectedPin: pin,
-      allowBiometricFallback: ctrl.settings.vaultUseBiometric,
-      onBiometricTap: tryBiometric,
+      allowBiometricFallback: wantsBio,
+      onBiometricTap: () => tryBiometric(showFeedback: true),
     );
   }
 
@@ -1835,22 +1863,22 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                               final ok = await _authenticateForVaultLock(
                                 ctrl,
                                 palette,
+                                title: 'Lock in Vault',
+                                subtitle:
+                                    'Verify your identity to move selected albums into Vault',
                               );
                               if (!ok || !mounted) return;
-                              var totalLocked = 0;
+                              var lockedCount = 0;
                               for (final album in selected) {
-                                final ids = album.items
-                                    .map((m) => m.id)
-                                    .toSet();
-                                if (ids.isEmpty) continue;
-                                ctrl.moveItemsToVault(album.id, ids);
-                                totalLocked += ids.length;
+                                if (await ctrl.lockAlbumInVault(album.id)) {
+                                  lockedCount++;
+                                }
                               }
                               _clearAlbumSelection();
                               _showAlbumToast(
-                                totalLocked > 0
-                                    ? 'Locked $totalLocked item${totalLocked == 1 ? '' : 's'} in Vault'
-                                    : 'No loaded items to lock in Vault',
+                                lockedCount > 0
+                                    ? 'Locked $lockedCount album${lockedCount == 1 ? '' : 's'} in Vault'
+                                    : 'Could not lock selected albums in Vault',
                               );
                             },
                             onDelete: _deleteSelectedAlbums,
@@ -3961,7 +3989,10 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   Widget _buildVaultBody(GalleryController ctrl, SolariumPalette palette) {
-    final vault = ctrl.vaultItems;
+    final groups = ctrl.vaultAlbumGroups;
+    final looseItems = ctrl.looseVaultItems;
+    final totalCount = ctrl.vaultItems.length;
+    final isEmpty = groups.isEmpty && looseItems.isEmpty;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 110),
       child: Column(
@@ -3979,7 +4010,9 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
               ),
               const SizedBox(width: 8),
               Text(
-                '${vault.length}',
+                groups.isNotEmpty
+                    ? '${groups.length} ${groups.length == 1 ? 'album' : 'albums'} · $totalCount'
+                    : '$totalCount',
                 style: TextStyle(
                   color: palette.textSecondary,
                   fontSize: 13,
@@ -3987,20 +4020,36 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                 ),
               ),
               const Spacer(),
-              if (vault.isNotEmpty)
+              if (!isEmpty)
                 _HeaderActionChip(
                   palette: palette,
                   label: 'Restore all',
-                  onTap: () {
-                    ctrl.restoreFromVault(vault.map((m) => m.id).toSet());
-                    showSolariumToast(context, 'Restored items from Vault');
+                  onTap: () async {
+                    final ok = await _authenticateForVaultLock(
+                      ctrl,
+                      palette,
+                      title: 'Restore Vault',
+                      subtitle: 'Authenticate to restore all locked albums and items',
+                    );
+                    if (!ok || !mounted) return;
+                    for (final g in List<VaultAlbumGroup>.from(groups)) {
+                      ctrl.restoreVaultAlbumGroup(g.vaultBatchId);
+                    }
+                    if (looseItems.isNotEmpty) {
+                      ctrl.restoreFromVault(
+                        looseItems.map((m) => m.id).toSet(),
+                      );
+                    }
+                    showSolariumToast(context, 'Restored all from Vault');
                   },
                 ),
             ],
           ),
           const SizedBox(height: 6),
           Text(
-            'Private protected items · Tap an item to restore to its album',
+            groups.isNotEmpty
+                ? 'Tap a locked album to unlock and browse'
+                : 'Private protected items · Tap an item to restore to its album',
             style: TextStyle(
               color: palette.textSecondary,
               fontSize: 12,
@@ -4009,7 +4058,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
           ),
           const SizedBox(height: 14),
           Expanded(
-            child: vault.isEmpty
+            child: isEmpty
                 ? Center(
                     child: Text(
                       SolariumStrings.tx('Vault is empty'),
@@ -4019,54 +4068,238 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       ),
                     ),
                   )
-                : GridView.builder(
-                    cacheExtent: 600,
-                    addAutomaticKeepAlives: true,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          crossAxisSpacing: 4,
-                          mainAxisSpacing: 4,
-                        ),
-                    itemCount: vault.length,
-                    itemBuilder: (context, index) {
-                      final item = vault[index];
-                      return GestureDetector(
-                        onTap: () {
-                          ctrl.restoreFromVault({item.id});
-                          showSolariumToast(
-                            context,
-                            'Restored ${item.title} from Vault',
-                          );
-                        },
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            MediaArtworkTile(
-                              item: item,
-                              borderRadius: 10,
-                              showBadges: true,
+                : CustomScrollView(
+                    slivers: [
+                      if (groups.isNotEmpty) ...[
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Text(
+                              'LOCKED ALBUMS',
+                              style: TextStyle(
+                                color: palette.textSecondary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                              ),
                             ),
-                            Positioned(
-                              top: 4,
-                              right: 4,
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.65),
-                                  shape: BoxShape.circle,
+                          ),
+                        ),
+                        SliverList.separated(
+                          itemCount: groups.length,
+                          separatorBuilder: (_, _) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final group = groups[index];
+                            final groupItems = ctrl.vaultItemsForGroup(
+                              group.vaultBatchId,
+                            );
+                            final displayCount = groupItems.isNotEmpty
+                                ? groupItems.length
+                                : group.itemCount;
+                            final coverItem =
+                                groupItems.isNotEmpty ? groupItems.first : null;
+                            return Material(
+                              color: palette.elevated,
+                              borderRadius: BorderRadius.circular(18),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () async {
+                                  final ok = await _authenticateForVaultLock(
+                                    ctrl,
+                                    palette,
+                                    title: 'Unlock "${group.title}"',
+                                    subtitle:
+                                        'Use fingerprint or PIN to view this locked album',
+                                  );
+                                  if (!ok || !context.mounted) return;
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => _VaultAlbumDetailScreen(
+                                        controller: ctrl,
+                                        palette: palette,
+                                        group: group,
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: Row(
+                                    children: [
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: SizedBox(
+                                          width: 58,
+                                          height: 58,
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              if (coverItem != null)
+                                                MediaArtworkTile(
+                                                  item: coverItem,
+                                                  showBadges: false,
+                                                  thumbnailSize: 220,
+                                                )
+                                              else
+                                                Container(
+                                                  color: palette.background,
+                                                  child: Icon(
+                                                    Icons.folder_outlined,
+                                                    color:
+                                                        palette.textSecondary,
+                                                    size: 26,
+                                                  ),
+                                                ),
+                                              Container(
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.42,
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: const Icon(
+                                                  Icons.lock_rounded,
+                                                  color: Colors.white,
+                                                  size: 20,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              group.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: palette.textPrimary,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}',
+                                              style: TextStyle(
+                                                color: palette.textSecondary,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Restore album',
+                                        onPressed: () async {
+                                          final ok =
+                                              await _authenticateForVaultLock(
+                                                ctrl,
+                                                palette,
+                                                title:
+                                                    'Restore "${group.title}"',
+                                                subtitle:
+                                                    'Authenticate to restore this album from Vault',
+                                              );
+                                          if (!ok || !context.mounted) return;
+                                          ctrl.restoreVaultAlbumGroup(
+                                            group.vaultBatchId,
+                                          );
+                                          showSolariumToast(
+                                            context,
+                                            'Restored "${group.title}" from Vault',
+                                          );
+                                        },
+                                        icon: Icon(
+                                          Icons.lock_open_rounded,
+                                          color: palette.accentSoftText,
+                                          size: 21,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                child: const Icon(
-                                  Icons.lock_open_rounded,
-                                  color: Colors.white,
-                                  size: 13,
+                              ),
+                            );
+                          },
+                        ),
+                        if (looseItems.isNotEmpty)
+                          const SliverToBoxAdapter(child: SizedBox(height: 18)),
+                      ],
+                      if (looseItems.isNotEmpty) ...[
+                        if (groups.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                'LOCKED ITEMS',
+                                style: TextStyle(
+                                  color: palette.textSecondary,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1.0,
                                 ),
                               ),
                             ),
-                          ],
+                          ),
+                        SliverGrid(
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 4,
+                                crossAxisSpacing: 4,
+                                mainAxisSpacing: 4,
+                              ),
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) {
+                              final item = looseItems[index];
+                              return GestureDetector(
+                                onTap: () {
+                                  ctrl.restoreFromVault({item.id});
+                                  showSolariumToast(
+                                    context,
+                                    'Restored ${item.title} from Vault',
+                                  );
+                                },
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    MediaArtworkTile(
+                                      item: item,
+                                      borderRadius: 10,
+                                      showBadges: true,
+                                    ),
+                                    Positioned(
+                                      top: 4,
+                                      right: 4,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(4),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.65,
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.lock_open_rounded,
+                                          color: Colors.white,
+                                          size: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                            childCount: looseItems.length,
+                          ),
                         ),
-                      );
-                    },
+                      ],
+                    ],
                   ),
           ),
         ],
@@ -5455,6 +5688,153 @@ class _RenderNoReveal extends RenderProxyBox {
     Duration duration = Duration.zero,
     Curve curve = Curves.ease,
   }) {}
+}
+
+class _VaultAlbumDetailScreen extends StatelessWidget {
+  const _VaultAlbumDetailScreen({
+    required this.controller,
+    required this.palette,
+    required this.group,
+  });
+
+  final GalleryController controller;
+  final SolariumPalette palette;
+  final VaultAlbumGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final items = controller.vaultItemsForGroup(group.vaultBatchId);
+        final cols = controller.settings.gridColumns.clamp(1, 32);
+        final displayCount = items.isNotEmpty ? items.length : group.itemCount;
+
+        return Scaffold(
+          backgroundColor: palette.background,
+          appBar: AppBar(
+            backgroundColor: palette.background,
+            surfaceTintColor: Colors.transparent,
+            foregroundColor: palette.textPrimary,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  group.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Restore album',
+                onPressed: () {
+                  controller.restoreVaultAlbumGroup(group.vaultBatchId);
+                  showSolariumToast(
+                    context,
+                    'Restored "${group.title}" from Vault',
+                  );
+                  Navigator.of(context).pop();
+                },
+                icon: Icon(
+                  Icons.lock_open_rounded,
+                  color: palette.accentSoftText,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete permanently',
+                onPressed: () async {
+                  final confirmed = await showSolariumDeleteConfirmation(
+                    context: context,
+                    palette: palette,
+                    title: 'Delete "${group.title}" permanently?',
+                    message:
+                        '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis cannot be undone.',
+                    confirmLabel: 'Delete permanently',
+                  );
+                  if (!confirmed || !context.mounted) return;
+                  final ok = await controller.permanentlyDeleteVaultAlbumGroup(
+                    group.vaultBatchId,
+                  );
+                  if (!context.mounted) return;
+                  showSolariumToast(
+                    context,
+                    ok
+                        ? 'Deleted "${group.title}" permanently'
+                        : 'Could not delete "${group.title}"',
+                  );
+                  if (ok) Navigator.of(context).pop();
+                },
+                icon: const Icon(
+                  Icons.delete_forever_outlined,
+                  color: Color(0xFFFF8A80),
+                ),
+              ),
+            ],
+          ),
+          body: items.isEmpty
+              ? Center(
+                  child: Text(
+                    'No remaining items in this locked album.',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  itemCount: items.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    crossAxisSpacing: 1.5,
+                    mainAxisSpacing: 1.5,
+                    childAspectRatio: 1.0,
+                  ),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => MediaViewerScreen(
+                              controller: controller,
+                              albumTitle: group.title,
+                              albumId: group.originalAlbumId,
+                              items: items,
+                              initialIndex: index,
+                            ),
+                          ),
+                        );
+                      },
+                      child: MediaArtworkTile(
+                        item: item,
+                        showBadges: true,
+                        thumbnailSize: cols >= 6
+                            ? 240
+                            : (cols >= 4 ? 360 : 540),
+                      ),
+                    );
+                  },
+                ),
+        );
+      },
+    );
+  }
 }
 
 class _TrashedAlbumDetailScreen extends StatelessWidget {

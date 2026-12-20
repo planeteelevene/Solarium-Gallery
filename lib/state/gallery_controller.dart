@@ -133,6 +133,7 @@ class GalleryController extends ChangeNotifier {
   final List<MediaItem> _trashItems;
   final List<TrashAlbumGroup> _trashAlbumGroups = [];
   final List<MediaItem> _vaultItems;
+  final List<VaultAlbumGroup> _vaultAlbumGroups = [];
   final List<DiscoveredDirectory> _discoveredDirectories = [];
   final Set<String> _loadingAlbumIds = <String>{};
   final Set<String> _excludedDirectoryPaths = <String>{};
@@ -799,6 +800,106 @@ class GalleryController extends ChangeNotifier {
   }
 
   List<MediaItem> get vaultItems => List.unmodifiable(_vaultItems);
+  List<VaultAlbumGroup> get vaultAlbumGroups =>
+      List.unmodifiable(_vaultAlbumGroups);
+
+  List<MediaItem> vaultItemsForGroup(String vaultBatchId) {
+    VaultAlbumGroup? group;
+    for (final g in _vaultAlbumGroups) {
+      if (g.vaultBatchId == vaultBatchId) {
+        group = g;
+        break;
+      }
+    }
+    final idSet = group?.itemIds.toSet() ?? const <String>{};
+    return _vaultItems
+        .where(
+          (m) => m.vaultBatchId == vaultBatchId || idSet.contains(m.id),
+        )
+        .toList();
+  }
+
+  List<MediaItem> get looseVaultItems {
+    if (_vaultAlbumGroups.isEmpty) return List.unmodifiable(_vaultItems);
+    final groupedBatches = _vaultAlbumGroups
+        .map((g) => g.vaultBatchId)
+        .toSet();
+    final groupedIds = <String>{};
+    for (final g in _vaultAlbumGroups) {
+      groupedIds.addAll(g.itemIds);
+    }
+    return _vaultItems
+        .where(
+          (m) =>
+              (m.vaultBatchId == null ||
+                  !groupedBatches.contains(m.vaultBatchId)) &&
+              !groupedIds.contains(m.id),
+        )
+        .toList();
+  }
+
+  void _persistVaultAlbumGroups() {
+    final prefs = _preferences;
+    if (prefs == null) return;
+    try {
+      final encoded = jsonEncode(
+        _vaultAlbumGroups.map((g) => g.toJson()).toList(),
+      );
+      prefs.setString('gallery.vaultAlbumGroups', encoded);
+    } catch (_) {}
+  }
+
+  void _loadVaultAlbumGroups(SharedPreferences prefs) {
+    final raw = prefs.getString('gallery.vaultAlbumGroups');
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        _vaultAlbumGroups
+          ..clear()
+          ..addAll(
+            decoded
+                .whereType<Map>()
+                .map(
+                  (m) => VaultAlbumGroup.fromJson(
+                    Map<String, dynamic>.from(m),
+                  ),
+                )
+                .where((g) => g.vaultBatchId.isNotEmpty),
+          );
+      }
+    } catch (_) {}
+  }
+
+  void _pruneVaultAlbumGroups({Set<String>? removedItemIds}) {
+    if (_vaultAlbumGroups.isEmpty) return;
+    var changed = false;
+    final currentVaultIds = _vaultItems.map((m) => m.id).toSet();
+    for (var i = _vaultAlbumGroups.length - 1; i >= 0; i--) {
+      final g = _vaultAlbumGroups[i];
+      final nextIds = g.itemIds
+          .where(
+            (id) =>
+                !(removedItemIds?.contains(id) ?? false) &&
+                currentVaultIds.contains(id),
+          )
+          .toList();
+      final hasBatchItems = _vaultItems.any(
+        (m) => m.vaultBatchId == g.vaultBatchId,
+      );
+      if (nextIds.isEmpty && !hasBatchItems) {
+        _vaultAlbumGroups.removeAt(i);
+        changed = true;
+      } else if (nextIds.length != g.itemIds.length) {
+        _vaultAlbumGroups[i] = g.copyWith(
+          itemIds: nextIds,
+          itemCount: nextIds.isNotEmpty ? nextIds.length : g.itemCount,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _persistVaultAlbumGroups();
+  }
   List<DiscoveredDirectory> get discoveredDirectories =>
       List.unmodifiable(_discoveredDirectories);
   List<DiscoveredDirectory> get excludedDirectories {
@@ -3998,6 +4099,122 @@ class GalleryController extends ChangeNotifier {
     }
   }
 
+  Future<bool> lockAlbumInVault(String albumId) async {
+    final initial = findAlbumById(albumId);
+    if (initial == null) return false;
+    if (initial.isGroup) {
+      var lockedAny = false;
+      for (final child in List<AlbumItem>.from(initial.groupedAlbums)) {
+        if (await lockAlbumInVault(child.id)) lockedAny = true;
+      }
+      _albums.removeWhere((a) => a.id == albumId);
+      _persistAlbumSnapshot();
+      notifyListeners();
+      return lockedAny;
+    }
+
+    if (!initial.hasLoadedAllItems && initial.pathEntity != null) {
+      await ensureAlbumItemsLoaded(albumId, loadAllPages: true);
+    }
+    final album = findAlbumById(albumId) ?? initial;
+    final vaultBatchId =
+        'vault_${DateTime.now().microsecondsSinceEpoch}_${albumId.hashCode.abs()}';
+    final existingVaultIds = _vaultItems.map((m) => m.id).toSet();
+    final added = album.items
+        .where((m) => !existingVaultIds.contains(m.id))
+        .map(
+          (m) => m.copyWith(
+            sourceAlbumId: albumId,
+            vaultBatchId: vaultBatchId,
+          ),
+        )
+        .toList();
+    _vaultItems.insertAll(0, added);
+    final coverAssetId =
+        album.customCoverAssetId ??
+        album.coverAsset?.id ??
+        (added.isNotEmpty ? added.first.assetEntity?.id : null);
+    _vaultAlbumGroups.removeWhere((g) => g.vaultBatchId == vaultBatchId);
+    _vaultAlbumGroups.insert(
+      0,
+      VaultAlbumGroup(
+        vaultBatchId: vaultBatchId,
+        originalAlbumId: albumId,
+        title: album.title,
+        relativePath: album.relativePath,
+        coverPath: album.coverOverridePath ?? album.cachedCoverPath,
+        coverAssetId: coverAssetId,
+        itemCount: added.isNotEmpty ? added.length : album.displayItemCount,
+        displaySize: album.displaySize,
+        sizeBytesMb: album.sizeBytesMb,
+        lockedAtMs: DateTime.now().millisecondsSinceEpoch,
+        itemIds: added.map((m) => m.id).toList(),
+      ),
+    );
+    _removeAlbumFromList(_albums, albumId);
+    _pruneEmptyContainers();
+    _persistVaultAlbumGroups();
+    _persistAlbumSnapshot();
+    notifyListeners();
+    return true;
+  }
+
+  void restoreVaultAlbumGroup(String vaultBatchId) {
+    final idx = _vaultAlbumGroups.indexWhere(
+      (g) => g.vaultBatchId == vaultBatchId,
+    );
+    if (idx == -1) return;
+    final group = _vaultAlbumGroups[idx];
+    final items = vaultItemsForGroup(vaultBatchId);
+    if (items.isNotEmpty) {
+      final ids = items.map((m) => m.id).toSet();
+      _vaultItems.removeWhere((m) => ids.contains(m.id));
+      final existing = findAlbumById(group.originalAlbumId);
+      if (existing != null) {
+        for (final item in items) {
+          _restoreMediaItemToAlbumList(_albums, group.originalAlbumId, item);
+        }
+      } else {
+        _albums.insert(
+          0,
+          AlbumItem(
+            id: group.originalAlbumId,
+            title: group.title,
+            displayItemCount: items.length,
+            displaySize: group.displaySize,
+            sizeBytesMb: group.sizeBytesMb,
+            dateRange: 'Restored',
+            latestDate: '',
+            coverStyle: 0,
+            coverPalette: const [Color(0xFF2B2F36), Color(0xFF1A1D22)],
+            items: items,
+            relativePath: group.relativePath,
+            cachedCoverPath: group.coverPath,
+            hasLoadedAllItems: true,
+          ),
+        );
+      }
+    }
+    _vaultAlbumGroups.removeWhere((g) => g.vaultBatchId == vaultBatchId);
+    _persistVaultAlbumGroups();
+    _persistAlbumSnapshot();
+    notifyListeners();
+  }
+
+  Future<bool> permanentlyDeleteVaultAlbumGroup(String vaultBatchId) async {
+    final items = vaultItemsForGroup(vaultBatchId);
+    if (items.isNotEmpty) {
+      final ok = await permanentlyDeleteVaultItems(
+        items.map((m) => m.id).toSet(),
+      );
+      if (!ok) return false;
+    }
+    _vaultAlbumGroups.removeWhere((g) => g.vaultBatchId == vaultBatchId);
+    _persistVaultAlbumGroups();
+    notifyListeners();
+    return true;
+  }
+
   void moveItemsToVault(String albumId, Set<String> mediaIds) {
     final idx = _albums.indexWhere((a) => a.id == albumId);
     if (idx == -1) return;
@@ -4029,6 +4246,7 @@ class GalleryController extends ChangeNotifier {
         .toList();
     if (restoring.isEmpty) return;
     _vaultItems.removeWhere((m) => mediaIds.contains(m.id));
+    _pruneVaultAlbumGroups(removedItemIds: mediaIds);
     for (final item in restoring) {
       final targetId = item.sourceAlbumId;
       final idx = targetId == null
@@ -4056,6 +4274,7 @@ class GalleryController extends ChangeNotifier {
       return false;
     }
     _vaultItems.removeWhere((item) => mediaIds.contains(item.id));
+    _pruneVaultAlbumGroups(removedItemIds: mediaIds);
     notifyListeners();
     return true;
   }
@@ -5805,6 +6024,7 @@ class GalleryController extends ChangeNotifier {
     }
     _settingsScrollOffset = prefs.getDouble('scroll.settings') ?? 0.0;
     _loadTrashAlbumGroups(prefs);
+    _loadVaultAlbumGroups(prefs);
     _showNavigationHint =
         !(prefs.getBool('settings.navigationHintDismissed') ?? false);
     _seedExploreSnapshot();
