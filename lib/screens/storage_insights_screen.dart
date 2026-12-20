@@ -429,8 +429,6 @@ class _StorageInsightsScreenState extends State<StorageInsightsScreen>
             .take(3)
             .map((a) => a.title.split(' ').first)
             .join(', ');
-        final largestVideoAlbum =
-            largest.where((a) => a.isVideoAlbum).firstOrNull ?? biggest;
 
         return AnimatedBuilder(
           animation: Listenable.merge([_entryCurve, _barsCurve]),
@@ -501,7 +499,12 @@ class _StorageInsightsScreenState extends State<StorageInsightsScreen>
                     // Scrollable body
                     Expanded(
                       child: ListView(
-                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          6,
+                          16,
+                          28 + MediaQuery.viewPaddingOf(context).bottom,
+                        ),
                         children: [
                           // Hero Summary Card
                           Opacity(
@@ -809,46 +812,6 @@ class _StorageInsightsScreenState extends State<StorageInsightsScreen>
                         ],
                       ),
                     ),
-
-                    // Bottom solid theme CTA (no gradients)
-                    if (largestVideoAlbum != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: palette.accentPill,
-                              foregroundColor: palette.accentPillText,
-                              disabledBackgroundColor: palette.pill,
-                              disabledForegroundColor: palette.textSecondary,
-                              shape: const StadiumBorder(),
-                              padding: const EdgeInsets.symmetric(vertical: 15),
-                              elevation: 0,
-                            ),
-                            onPressed: () => _openFolderList(
-                              title: largestVideoAlbum.isVideoAlbum
-                                  ? 'Large Videos'
-                                  : 'Largest Folders',
-                              folders: largestVideoAlbum.isVideoAlbum
-                                  ? largest
-                                        .where((a) => a.isVideoAlbum)
-                                        .toList()
-                                  : largest,
-                              totalMb: data.totalMb,
-                            ),
-                            child: Text(
-                              largestVideoAlbum.isVideoAlbum
-                                  ? 'Review large videos'
-                                  : 'Review largest folder',
-                              style: const TextStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
