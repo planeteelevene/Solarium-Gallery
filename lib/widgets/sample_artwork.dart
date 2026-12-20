@@ -785,13 +785,13 @@ enum SolariumLoaderShape {
 class SolariumLoaderConfig {
   const SolariumLoaderConfig({
     this.shapes = defaultShapes,
-    this.beatDuration = const Duration(milliseconds: 1400),
-    this.morphFraction = 0.78,
+    this.beatDuration = const Duration(milliseconds: 650),
+    this.morphFraction = 0.68,
     this.filled = true,
     this.strokeWidth = 3.0,
     this.cornerRounding = 1.0,
     this.containerScale = 1.48,
-    this.rotationTurnsPerCycle = 0.75,
+    this.rotationTurnsPerCycle = 1.0,
     this.showTrackRing = false,
   });
 
@@ -1183,14 +1183,21 @@ class _M3ExpressiveLoadingPainter extends CustomPainter {
     );
     final morph = _expressiveSpring(morphRaw);
     final rotImpulse = Curves.easeInOutCubic.transform(morphRaw);
+    // Subtle breathing scale pulse that peaks mid-morph and settles cleanly to 1.0.
+    final settleScale = 1.0 + 0.035 * math.sin(morphRaw * math.pi);
 
-    // Gentle continuous global rotation + subtle quarter-turn morph impulse.
+    // Seamless full-turn global rotation + cycle-aligned impulse so wrapping
+    // from progress = 1.0 back to 0.0 is always exact mod 2π (zero snap/clip).
+    final wholeTurns = config.rotationTurnsPerCycle.roundToDouble().clamp(
+      0.0,
+      4.0,
+    );
     final angle =
-        (progress * 2 * math.pi * config.rotationTurnsPerCycle) +
-        ((step + rotImpulse) * (math.pi / 2));
+        (progress * 2 * math.pi * wholeTurns) +
+        (((step + rotImpulse) / count) * 2 * math.pi);
 
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = math.min(size.width, size.height) * 0.40;
+    final radius = math.min(size.width, size.height) * 0.40 * settleScale;
 
     if (config.showTrackRing) {
       canvas.drawCircle(
