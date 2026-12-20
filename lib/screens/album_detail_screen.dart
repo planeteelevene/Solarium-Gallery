@@ -2153,6 +2153,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           onNotification: (notification) {
                             if (notification is ScrollEndNotification &&
                                 notification.metrics.axis == Axis.vertical &&
+                                _didRestoreSavedScroll &&
                                 widget
                                     .controller
                                     .settings
@@ -2164,10 +2165,15 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                 widget.albumId,
                                 memory.copyWith(
                                   scrollOffset: _scrollController.offset,
+                                  viewerIndex:
+                                      _lastViewedIndex ?? memory.viewerIndex,
+                                  viewerUri:
+                                      _lastViewedMediaId ?? memory.viewerUri,
                                 ),
                               );
                             }
-                            if ((notification is ScrollUpdateNotification ||
+                            if (_didRestoreSavedScroll &&
+                                (notification is ScrollUpdateNotification ||
                                     notification is ScrollEndNotification) &&
                                 notification.metrics.extentAfter < 1200) {
                               widget.controller.ensureAlbumItemsLoaded(
