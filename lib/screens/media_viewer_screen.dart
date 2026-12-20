@@ -30,6 +30,7 @@ class MediaViewerScreen extends StatefulWidget {
     required this.items,
     required this.initialIndex,
     this.autoPlaySlideshow = false,
+    this.onActiveItemChanged,
   });
 
   final GalleryController controller;
@@ -38,6 +39,7 @@ class MediaViewerScreen extends StatefulWidget {
   final List<MediaItem> items;
   final int initialIndex;
   final bool autoPlaySlideshow;
+  final void Function(int index, String mediaId)? onActiveItemChanged;
 
   @override
   State<MediaViewerScreen> createState() => _MediaViewerScreenState();
@@ -171,6 +173,10 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
 
   @override
   void dispose() {
+    if (_items.isNotEmpty) {
+      final safeIdx = _currentIndex.clamp(0, _items.length - 1);
+      widget.onActiveItemChanged?.call(safeIdx, _items[safeIdx].id);
+    }
     _timer?.cancel();
     _scrubJumpTimer?.cancel();
     _chromeVisibleNotifier.dispose();
@@ -489,6 +495,9 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
     _currentIndex = safeIndex;
     if (_activeIndexNotifier.value != safeIndex) {
       _activeIndexNotifier.value = safeIndex;
+    }
+    if (_items.isNotEmpty) {
+      widget.onActiveItemChanged?.call(safeIndex, _items[safeIndex].id);
     }
   }
 

@@ -91,6 +91,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   final ValueNotifier<bool> _showScrollToTopNotifier = ValueNotifier(false);
   final GlobalKey _scrollViewKey = GlobalKey();
   final GlobalKey _sliverGridKey = GlobalKey();
+  int? _lastViewedIndex;
+  String? _lastViewedMediaId;
 
   bool _isSearching = false;
   String _searchQuery = '';
@@ -776,6 +778,39 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     return _activeDatePill ?? items[idx].monthYear;
   }
 
+  void _scrollToViewedItem(
+    List<MediaItem> items, {
+    int? index,
+    String? mediaId,
+  }) {
+    if (!mounted || items.isEmpty || !_scrollController.hasClients) return;
+    int targetIdx = -1;
+    if (mediaId != null && mediaId.isNotEmpty) {
+      targetIdx = items.indexWhere((m) => m.id == mediaId);
+    }
+    if (targetIdx < 0 && index != null) {
+      targetIdx = index.clamp(0, items.length - 1);
+    }
+    if (targetIdx < 0) return;
+
+    final cols = widget.controller.settings.gridColumns.clamp(1, 32);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    const spacing = 1.5;
+    final tileSize = (viewportWidth - spacing * (cols - 1)) / cols;
+    final row = targetIdx ~/ cols;
+    final rowExtent = tileSize + spacing;
+    final viewportHeight = _scrollController.position.viewportDimension;
+    final rawOffset = (row * rowExtent) - (viewportHeight * 0.35);
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    final targetOffset = rawOffset.clamp(0.0, maxScroll);
+    if ((_scrollController.offset - targetOffset).abs() < 4.0) return;
+    _scrollController.animateTo(
+      targetOffset,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   Future<void> _openViewer(
     AlbumItem album,
     List<MediaItem> items,
@@ -832,7 +867,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       );
       return;
     }
-    Navigator.of(context).push(
+    _lastViewedIndex = resolvedIndex;
+    _lastViewedMediaId = tappedMediaId;
+    await Navigator.of(context).push(
       PageRouteBuilder(
         opaque: false,
         barrierColor: Colors.transparent,
@@ -845,11 +882,24 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           items: items,
           initialIndex: resolvedIndex,
           autoPlaySlideshow: startSlideshow,
+          onActiveItemChanged: (idx, id) {
+            _lastViewedIndex = idx;
+            _lastViewedMediaId = id;
+          },
         ),
         transitionsBuilder: (_, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
       ),
     );
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scrollToViewedItem(
+        items,
+        index: _lastViewedIndex,
+        mediaId: _lastViewedMediaId,
+      );
+    });
   }
 
   void _exitSelectionMode() {
