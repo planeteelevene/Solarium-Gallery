@@ -93,6 +93,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   final GlobalKey _sliverGridKey = GlobalKey();
   int? _lastViewedIndex;
   String? _lastViewedMediaId;
+  bool _didRestoreSavedScroll = false;
 
   bool _isSearching = false;
   String _searchQuery = '';
@@ -183,29 +184,82 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   int? _pendingOmnidirIdx;
   bool _suppressNextTileTap = false;
 
+  void _tryRestoreSavedScroll(AlbumItem album) {
+    if (_didRestoreSavedScroll ||
+        !mounted ||
+        !widget.controller.settings.rememberScrollPosition ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final memory = widget.controller.getAlbumViewMemory(widget.albumId);
+    final savedOffset = memory.scrollOffset;
+    if (savedOffset <= 0 &&
+        (memory.viewerUri == null || memory.viewerUri!.isEmpty)) {
+      _didRestoreSavedScroll = true;
+      return;
+    }
+    final maxScroll = _scrollController.position.maxScrollExtent;
+    if (savedOffset > 0 && maxScroll >= savedOffset) {
+      _scrollController.jumpTo(savedOffset);
+      _didRestoreSavedScroll = true;
+    } else if (album.hasLoadedAllItems) {
+      if (savedOffset > 0 && maxScroll > 0) {
+        _scrollController.jumpTo(savedOffset.clamp(0.0, maxScroll));
+      } else if (memory.viewerUri != null && memory.viewerUri!.isNotEmpty) {
+        _scrollToViewedItem(
+          _filteredItems(album),
+          index: memory.viewerIndex,
+          mediaId: memory.viewerUri,
+        );
+      }
+      _didRestoreSavedScroll = true;
+    }
+  }
+
+  void _flushAlbumScrollMemory() {
+    if (!widget.controller.settings.rememberScrollPosition) return;
+    final current = widget.controller.getAlbumViewMemory(widget.albumId);
+    final offset = _scrollController.hasClients
+        ? _scrollController.offset.clamp(0.0, double.infinity)
+        : current.scrollOffset;
+    widget.controller.saveAlbumViewMemory(
+      widget.albumId,
+      current.copyWith(
+        scrollOffset: offset,
+        viewerIndex: _lastViewedIndex ?? current.viewerIndex,
+        viewerUri: _lastViewedMediaId ?? current.viewerUri,
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
-    // Always open leaf albums showing all media types so a sticky main-tab
-    // Photos/Videos filter never hides GIFs (e.g. inside Download).
+    // Keep inner filter at 'all'; global Photo/Video separation is enforced
+    // strictly inside _filteredItems so GIFs stay visible in Photo albums.
     _mediaFilter = _DetailMediaFilter.all;
     _scrollController.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final memory = widget.controller.getAlbumViewMemory(widget.albumId);
-      if (widget.controller.settings.rememberScrollPosition &&
-          memory.scrollOffset > 0 &&
-          _scrollController.hasClients) {
-        _scrollController.jumpTo(memory.scrollOffset);
-      }
-      widget.controller.ensureAlbumItemsLoaded(
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final initialAlbum = widget.controller.findAlbumById(widget.albumId);
+      if (initialAlbum != null) _tryRestoreSavedScroll(initialAlbum);
+      await widget.controller.ensureAlbumItemsLoaded(
         widget.albumId,
         loadAllPages: true,
       );
+      if (!mounted) return;
+      final loaded = widget.controller.findAlbumById(widget.albumId);
+      if (loaded != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tryRestoreSavedScroll(loaded);
+        });
+      }
     });
   }
 
   @override
   void dispose() {
+    _flushAlbumScrollMemory();
     _autoScrollTimer?.cancel();
     _scrubberHideTimer?.cancel();
     _scrubberVisible.dispose();
@@ -474,6 +528,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   List<MediaItem> _filteredItems(AlbumItem album) {
     final showHidden = widget.controller.settings.showHiddenItems;
+    final globalFilter = widget.ignoreGlobalFilter
+        ? AlbumFilter.all
+        : widget.controller.albumFilter;
     final cacheKey = Object.hash(
       album.id,
       album.items.length,
@@ -481,6 +538,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           ? _cachedItemsSourceToken
           : album.items.hashCode,
       showHidden,
+      globalFilter,
       _mediaFilter,
       _orientation,
       _sizeFilter,
@@ -495,6 +553,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       return _cachedFilteredItems;
     }
     if (_cachedItemsSource != null &&
+        globalFilter == AlbumFilter.all &&
         _cachedItemsSource!.length == album.items.length &&
         _cachedFilteredItems.length == album.items.length &&
         _sortBy != _DetailSortBy.name &&
@@ -512,6 +571,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           album.items.length,
           _cachedItemsSourceToken,
           showHidden,
+          globalFilter,
           _mediaFilter,
           _orientation,
           _sizeFilter,
@@ -531,6 +591,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
       album.items.length,
       _cachedItemsSourceToken,
       showHidden,
+      globalFilter,
       _mediaFilter,
       _orientation,
       _sizeFilter,
@@ -544,6 +605,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     Iterable<MediaItem> items = showHidden
         ? album.items
         : album.items.where((item) => !item.isHidden);
+    // Strict media-type separation for shared folders (e.g. Instagram):
+    // Photo albums keep photos + GIFs/animated images; Video albums keep videos only.
+    if (globalFilter == AlbumFilter.photoAlbums) {
+      items = items.where((m) => !m.isVideo);
+    } else if (globalFilter == AlbumFilter.videoAlbums) {
+      items = items.where((m) => m.isVideo);
+    }
     final albumIsScreenshots = album.title.toLowerCase().contains('screenshot');
     switch (_mediaFilter) {
       case _DetailMediaFilter.all:
@@ -906,6 +974,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         index: _lastViewedIndex,
         mediaId: _lastViewedMediaId,
       );
+      _flushAlbumScrollMemory();
     });
   }
 
