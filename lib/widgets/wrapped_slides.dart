@@ -963,60 +963,130 @@ class _WrappedSlideViewState extends State<WrappedSlideView>
   Widget _finale() {
     return Column(
       children: [
-        FittedBox(
-          child: Text(
-            heroNumber,
-            style: _t(84, w: FontWeight.w800).copyWith(letterSpacing: -3),
-          ),
-        ),
         const SizedBox(height: 8),
-        Text(body, textAlign: TextAlign.center, style: _t(17)),
         Expanded(
+          flex: 6,
           child: Center(
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  const CustomPaint(
-                    size: Size.infinite,
-                    painter: _StarburstPainter(
-                      WrappedColors.ink,
-                      points: 12,
-                      inner: 0.7,
-                    ),
+            child: _bubblyPop(
+              FractionallySizedBox(
+                widthFactor: 0.88,
+                heightFactor: 0.96,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: WrappedColors.ink,
+                    borderRadius: BorderRadius.circular(24),
                   ),
-                  const FractionallySizedBox(
-                    widthFactor: 0.8,
-                    heightFactor: 0.8,
-                    child: CustomPaint(
-                      painter: _PetalFlowerPainter(
-                        petals: 5,
-                        inner: WrappedColors.pink,
-                        outer: WrappedColors.pink,
-                        flat: true,
-                      ),
-                    ),
-                  ),
-                  FractionallySizedBox(
-                    widthFactor: 0.7,
-                    child: FittedBox(
-                      child: Text(
-                        'Wrapped',
-                        style: TextStyle(
-                          color: _ink,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 100,
-                          letterSpacing: -4,
+                  padding: const EdgeInsets.all(18),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: _ambientPulse(
+                          const CustomPaint(
+                            painter: _PetalFlowerPainter(
+                              petals: 8,
+                              inner: WrappedColors.pink,
+                              outer: WrappedColors.yellow,
+                            ),
+                          ),
+                          amount: 0.024,
                         ),
                       ),
-                    ),
+                      Positioned(
+                        left: 4,
+                        top: 8,
+                        child: _ambientPulse(
+                          const _Sparkle(WrappedColors.yellow, 20),
+                          amount: 0.14,
+                          phase: 0.0,
+                        ),
+                      ),
+                      Positioned(
+                        right: 6,
+                        bottom: 10,
+                        child: _ambientPulse(
+                          const _Sparkle(WrappedColors.yellow, 15),
+                          amount: 0.16,
+                          phase: 1.6,
+                        ),
+                      ),
+                      FractionallySizedBox(
+                        widthFactor: 0.44,
+                        child: FittedBox(
+                          child: Text(
+                            'Wrapped',
+                            style: TextStyle(
+                              color: _ink,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 64,
+                              letterSpacing: -2.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
+              dy: 14,
+              startScale: 0.90,
             ),
           ),
         ),
+        const SizedBox(height: 16),
+        _bubblyPop(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  heroNumber,
+                  maxLines: 1,
+                  style: _t(58, w: FontWeight.w800).copyWith(
+                    letterSpacing: -2.2,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: _t(14.5, w: FontWeight.w600).copyWith(height: 1.25),
+              ),
+              if (facts.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 6,
+                  runSpacing: 5,
+                  children: [
+                    for (final fact in facts.take(4))
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _ink.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          fact,
+                          style: _t(11.5, w: FontWeight.w700),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+          dy: 16,
+          startScale: 0.95,
+        ),
+        const Spacer(flex: 1),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(

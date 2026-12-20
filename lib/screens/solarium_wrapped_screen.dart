@@ -464,8 +464,13 @@ class _SolariumWrappedScreenState extends State<SolariumWrappedScreen>
         heading: "That's a wrap.",
         heroNumber: stats.formattedTotal,
         body:
-            '${stats.formattedTotal} memories, ${stats.totalSizeText}, one very good year. Share your Wrapped.',
-        facts: [stats.topAlbumTitle, stats.topMonthName, stats.totalSizeText],
+            '${stats.formattedTotal} memories · ${stats.totalSizeText} · One very good year.',
+        facts: [
+          '$photoPct% photos · $videoPct% videos',
+          'Top album: ${stats.topAlbumTitle}',
+          'Peak: ${stats.topMonthName}',
+          '${stats.formattedScreenshots} screenshots',
+        ],
       ),
     };
   }
