@@ -81,10 +81,11 @@ Future<void> showStorageInsightsDialog({
           ),
           const SizedBox(height: 5),
           ClipRRect(
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(999),
             child: LinearProgressIndicator(
               value: ratio * anim,
               minHeight: 5,
+              borderRadius: BorderRadius.circular(999),
               color: t.color,
               backgroundColor: palette.pill,
             ),
@@ -134,26 +135,29 @@ Future<void> showStorageInsightsDialog({
                 const SizedBox(height: 14),
                 if (totalMb > 0) ...[
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(999),
                     child: SizedBox(
                       height: 10,
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: FractionallySizedBox(
                           widthFactor: anim.clamp(0.0, 1.0),
-                          child: Row(
-                            children: [
-                              for (final t in breakdown.types)
-                                if (t.sizeMb > 0 &&
-                                    t.filterKey != 'screenshots')
-                                  Expanded(
-                                    flex: (t.sizeMb * 100).round().clamp(
-                                      1,
-                                      1 << 30,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: Row(
+                              children: [
+                                for (final t in breakdown.types)
+                                  if (t.sizeMb > 0 &&
+                                      t.filterKey != 'screenshots')
+                                    Expanded(
+                                      flex: (t.sizeMb * 100).round().clamp(
+                                        1,
+                                        1 << 30,
+                                      ),
+                                      child: ColoredBox(color: t.color),
                                     ),
-                                    child: ColoredBox(color: t.color),
-                                  ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -206,10 +210,11 @@ Future<void> showStorageInsightsDialog({
                           ),
                           const SizedBox(height: 5),
                           ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
+                            borderRadius: BorderRadius.circular(999),
                             child: LinearProgressIndicator(
                               value: (a.sizeBytesMb / maxMb) * anim,
                               minHeight: 6,
+                              borderRadius: BorderRadius.circular(999),
                               color: Colors.white,
                               backgroundColor: palette.pill,
                             ),
