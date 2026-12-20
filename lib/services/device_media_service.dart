@@ -201,11 +201,20 @@ class PhotoManagerMediaService implements DeviceMediaService {
 
   @override
   Future<List<AlbumItem>> fetchAlbums() async {
+    if (Platform.isAndroid) {
+      // Trigger a lightweight background scan of common GIF directories so
+      // freshly downloaded image/gif files are indexed by MediaStore.
+      unawaited(
+        _channel.invokeMethod<void>('rescanGifFolders').catchError((_) {}),
+      );
+    }
     final filter = FilterOptionGroup(
       imageOption: const FilterOption(
+        needTitle: true,
         sizeConstraint: SizeConstraint(ignoreSize: true),
       ),
       videoOption: const FilterOption(
+        needTitle: true,
         sizeConstraint: SizeConstraint(ignoreSize: true),
       ),
       orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
@@ -423,8 +432,12 @@ class PhotoManagerMediaService implements DeviceMediaService {
       final dt = asset.createDateTime;
       final mime = (asset.mimeType ?? '').toLowerCase();
       final title = asset.title ?? 'IMG_${asset.id}';
+      final rel = (asset.relativePath ?? '').toLowerCase();
       final isGif =
-          mime.contains('gif') || title.toLowerCase().endsWith('.gif');
+          mime.contains('gif') ||
+          title.toLowerCase().endsWith('.gif') ||
+          (asset.type == AssetType.image &&
+              (rel.endsWith('/gifs/') || rel == 'gifs/'));
       final isVideo = asset.type == AssetType.video;
       final w = asset.orientatedWidth;
       final h = asset.orientatedHeight;

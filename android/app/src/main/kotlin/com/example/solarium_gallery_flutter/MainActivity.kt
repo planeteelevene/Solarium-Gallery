@@ -170,6 +170,42 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                         result.success(true)
                     }
+                    "rescanGifFolders" -> {
+                        thumbExecutor.execute {
+                            try {
+                                val root = Environment.getExternalStorageDirectory()
+                                if (root != null) {
+                                    val candidateDirs = listOf(
+                                        File(root, "Download"),
+                                        File(root, "Downloads"),
+                                        File(root, "Pictures"),
+                                        File(root, "Pictures/GIFs"),
+                                        File(root, "Pictures/Gifs"),
+                                        File(root, "DCIM"),
+                                        File(root, "DCIM/GIFs"),
+                                    )
+                                    val gifPaths = ArrayList<String>()
+                                    for (dir in candidateDirs) {
+                                        if (!dir.exists() || !dir.isDirectory) continue
+                                        dir.listFiles()?.forEach { f ->
+                                            if (f.isFile && f.extension.equals("gif", ignoreCase = true) && f.length() > 0L) {
+                                                gifPaths.add(f.absolutePath)
+                                            }
+                                        }
+                                    }
+                                    if (gifPaths.isNotEmpty()) {
+                                        MediaScannerConnection.scanFile(
+                                            this,
+                                            gifPaths.distinct().toTypedArray(),
+                                            Array(gifPaths.distinct().size) { "image/gif" },
+                                            null
+                                        )
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                        }
+                        result.success(true)
+                    }
                     "cancelFastThumbnail" -> {
                         val key = call.argument<String>("key")
                         if (key != null) {

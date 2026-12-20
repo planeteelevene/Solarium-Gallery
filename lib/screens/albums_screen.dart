@@ -4210,6 +4210,19 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                       IconButton(
                                         tooltip: 'Restore album',
                                         onPressed: () async {
+                                          final confirmed =
+                                              await showSolariumConfirmDialog(
+                                                context: context,
+                                                palette: palette,
+                                                title:
+                                                    'Restore "${group.title}"?',
+                                                message:
+                                                    '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis folder and all its items will be restored to your gallery.',
+                                                confirmLabel: 'Restore folder',
+                                              );
+                                          if (!confirmed || !context.mounted) {
+                                            return;
+                                          }
                                           final ok =
                                               await _authenticateForVaultLock(
                                                 ctrl,
@@ -5755,7 +5768,16 @@ class _VaultAlbumDetailScreen extends StatelessWidget {
             actions: [
               IconButton(
                 tooltip: 'Restore album',
-                onPressed: () {
+                onPressed: () async {
+                  final confirmed = await showSolariumConfirmDialog(
+                    context: context,
+                    palette: palette,
+                    title: 'Restore "${group.title}"?',
+                    message:
+                        '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis folder and all its items will be restored to your gallery.',
+                    confirmLabel: 'Restore folder',
+                  );
+                  if (!confirmed || !context.mounted) return;
                   controller.restoreVaultAlbumGroup(group.vaultBatchId);
                   showSolariumToast(
                     context,

@@ -243,6 +243,16 @@ class _VaultScreenState extends State<VaultScreen> {
                                 IconButton(
                                   tooltip: 'Restore folder',
                                   onPressed: () async {
+                                    final confirmed =
+                                        await showSolariumConfirmDialog(
+                                          context: context,
+                                          palette: palette,
+                                          title: 'Restore "${group.title}"?',
+                                          message:
+                                              '$count ${count == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis folder and all its items will be restored to your gallery.',
+                                          confirmLabel: 'Restore folder',
+                                        );
+                                    if (!confirmed || !context.mounted) return;
                                     final ok = await _authenticateVaultFolder(
                                       context,
                                       widget.controller,
@@ -378,7 +388,16 @@ class _SettingsVaultFolderScreen extends StatelessWidget {
             actions: [
               IconButton(
                 tooltip: 'Restore folder',
-                onPressed: () {
+                onPressed: () async {
+                  final confirmed = await showSolariumConfirmDialog(
+                    context: context,
+                    palette: palette,
+                    title: 'Restore "${group.title}"?',
+                    message:
+                        '$count ${count == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis folder and all its items will be restored to your gallery.',
+                    confirmLabel: 'Restore folder',
+                  );
+                  if (!confirmed || !context.mounted) return;
                   controller.restoreVaultAlbumGroup(group.vaultBatchId);
                   _showToast(context, 'Restored "${group.title}" from Vault');
                   Navigator.of(context).pop();
