@@ -1966,7 +1966,11 @@ class _SettingsScreenState extends State<SettingsScreen>
   }
 
   Future<void> _showAboutFeaturesDialog(SolariumPalette palette) =>
-      showSolariumFeaturesDialog(context, palette);
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => SolariumFeaturesScreen(palette: palette),
+        ),
+      );
 
   bool _matchesQuery(String section, List<String> terms) {
     final q = _searchQuery.trim().toLowerCase();
