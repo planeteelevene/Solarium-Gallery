@@ -10,6 +10,7 @@ import '../theme/solarium_theme.dart';
 import '../widgets/animated_nav_icon.dart';
 import '../widgets/expressive_slider.dart';
 import '../widgets/features_dialog.dart';
+import '../widgets/vault_pin_dialog.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/solarium_logo.dart';
 import '../widgets/slideshow_setup_sheet.dart';
@@ -128,39 +129,69 @@ class _SettingsScreenState extends State<SettingsScreen>
     SolariumPalette palette,
   ) async {
     HapticFeedback.lightImpact();
-    if (ctrl.settings.vaultProtectionEnabled &&
-        ctrl.settings.vaultPin != null) {
-      final pinController = TextEditingController();
-      final entered = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(SolariumStrings.tx('Unlock Vault')),
-          content: TextField(
-            controller: pinController,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            obscureText: true,
-            decoration: const InputDecoration(hintText: 'Enter Vault PIN'),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(SolariumStrings.tx('Cancel')),
-            ),
-            FilledButton(
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                Navigator.pop(dialogContext, pinController.text);
-              },
-              child: Text(SolariumStrings.tx('Unlock')),
-            ),
-          ],
-        ),
-      );
-      pinController.dispose();
-      if (entered != ctrl.settings.vaultPin) {
-        _showSnack('Incorrect Vault PIN');
-        return;
+    final pin = ctrl.settings.vaultPin;
+    final hasPin = pin != null && pin.isNotEmpty;
+    final wantsBio = ctrl.settings.vaultUseBiometric;
+    final needsAuth =
+        ctrl.settings.vaultProtectionEnabled && (wantsBio || hasPin);
+
+    if (needsAuth) {
+      Future<String> tryBiometric() async {
+        try {
+          final raw = await const MethodChannel(
+            'solarium/device_storage',
+          ).invokeMethod<dynamic>('authenticateBiometric', {
+            'title': 'Unlock Vault',
+            'subtitle': 'Use your fingerprint to open Vault',
+          });
+          if (raw is bool) return raw ? 'success' : 'cancelled';
+          if (raw is Map) {
+            if (raw['authenticated'] == true) return 'success';
+            final status = raw['status']?.toString() ?? 'error';
+            final msg = raw['message']?.toString();
+            if (mounted &&
+                (status == 'unavailable' || status == 'error') &&
+                msg != null &&
+                msg.isNotEmpty) {
+              _showSnack(msg);
+            }
+            return status;
+          }
+          return 'unavailable';
+        } catch (_) {
+          if (mounted) {
+            _showSnack('Biometric authentication unavailable. Use PIN instead.');
+          }
+          return 'unavailable';
+        }
+      }
+
+      var unlocked = false;
+      if (wantsBio) {
+        final status = await tryBiometric();
+        if (status == 'success') {
+          unlocked = true;
+        } else if (status == 'cancelled') {
+          return;
+        } else if (status != 'use_pin' && status != 'unavailable') {
+          return;
+        }
+      }
+
+      if (!unlocked) {
+        if (!mounted) return;
+        if (!hasPin) {
+          _showSnack('Set a Vault PIN to use PIN fallback.');
+          return;
+        }
+        final pinOk = await showMorphingVaultPinDialog(
+          context: context,
+          palette: palette,
+          expectedPin: pin,
+          allowBiometricFallback: wantsBio,
+          onBiometricTap: () async => (await tryBiometric()) == 'success',
+        );
+        if (!pinOk) return;
       }
     }
     if (!mounted) return;
