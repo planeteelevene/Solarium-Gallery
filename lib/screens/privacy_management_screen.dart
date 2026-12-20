@@ -112,49 +112,8 @@ class _HiddenAlbumsScreenState extends State<HiddenAlbumsScreen> {
             return album.title.toLowerCase().contains(query) ||
                 (album.pathEntity?.name.toLowerCase().contains(query) ?? false);
           }).toList();
-          final showHiddenItems = widget.controller.settings.showHiddenItems;
           return Column(
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-                child: Material(
-                  color: palette.elevated,
-                  borderRadius: BorderRadius.circular(18),
-                  clipBehavior: Clip.antiAlias,
-                  child: SwitchListTile(
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 4,
-                    ),
-                    secondary: Icon(
-                      Icons.visibility_off_outlined,
-                      color: palette.textPrimary,
-                      size: 22,
-                    ),
-                    title: Text(
-                      'Show Hidden Items',
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    subtitle: Text(
-                      showHiddenItems
-                          ? 'Hidden media is visible in album folders'
-                          : 'Hidden media stays out of normal album views',
-                      style: TextStyle(
-                        color: palette.textSecondary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    value: showHiddenItems,
-                    activeThumbColor: palette.accent,
-                    onChanged: widget.controller.setShowHiddenItems,
-                  ),
-                ),
-              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                 child: TextField(

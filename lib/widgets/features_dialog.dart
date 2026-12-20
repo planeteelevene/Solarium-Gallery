@@ -43,9 +43,9 @@ const List<SolariumFeatureEntry> solariumFeatureEntries = [
   ),
   SolariumFeatureEntry(
     icon: Icons.visibility_off_outlined,
-    title: 'Hidden Albums with Show Hidden Items toggle tucked inside',
+    title: 'Hidden Albums',
     description:
-        'Manage hidden folders and control whether hidden media appears inside normal album views from the Show Hidden Items switch placed right inside Hidden Albums.',
+        'Hide folders from the main gallery with multi-select confirmation and restore them cleanly anytime from Hidden Albums.',
   ),
   SolariumFeatureEntry(
     icon: Icons.delete_sweep_outlined,
