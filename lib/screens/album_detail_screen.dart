@@ -84,7 +84,8 @@ class AlbumDetailScreen extends StatefulWidget {
   State<AlbumDetailScreen> createState() => _AlbumDetailScreenState();
 }
 
-class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
+class _AlbumDetailScreenState extends State<AlbumDetailScreen>
+    with WidgetsBindingObserver {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
@@ -217,7 +218,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   }
 
   void _flushAlbumScrollMemory() {
-    if (!widget.controller.settings.rememberScrollPosition) return;
+    // Never overwrite a saved position with 0.0 before restoration has run.
+    if (!_didRestoreSavedScroll ||
+        !widget.controller.settings.rememberScrollPosition) {
+      return;
+    }
     final current = widget.controller.getAlbumViewMemory(widget.albumId);
     final offset = _scrollController.hasClients
         ? _scrollController.offset.clamp(0.0, double.infinity)
@@ -233,8 +238,19 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _flushAlbumScrollMemory();
+    }
+  }
+
+  @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Keep inner filter at 'all'; global Photo/Video separation is enforced
     // strictly inside _filteredItems so GIFs stay visible in Photo albums.
     _mediaFilter = _DetailMediaFilter.all;
@@ -259,6 +275,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _flushAlbumScrollMemory();
     _autoScrollTimer?.cancel();
     _scrubberHideTimer?.cancel();
@@ -2082,6 +2099,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
             ? album
             : album.copyWith(cachedCoverPath: widget.cachedCoverPath);
         final items = _filteredItems(album);
+        if (!_didRestoreSavedScroll && items.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _tryRestoreSavedScroll(album);
+          });
+        }
         final gridCols = ctrl.settings.gridColumns.clamp(1, 32);
         _latestVisibleItems = items;
         _latestGridCols = gridCols;
