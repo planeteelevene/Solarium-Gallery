@@ -33,7 +33,13 @@ const List<SolariumFeatureEntry> solariumFeatureEntries = [
     icon: Icons.photo_library_outlined,
     title: 'Albums: pin, group, reorder, multi-select hide with confirmation, and universal Delete album',
     description:
-        'Pin favourites to the top, group related folders together, drag to reorder them cleanly, select multiple folders before confirming Hide, and delete any album directly from its overflow menu.',
+        'Pin favourites to the top, group related folders together, select multiple folders before confirming Hide, and delete any album directly from its overflow menu.',
+  ),
+  SolariumFeatureEntry(
+    icon: Icons.drag_indicator_rounded,
+    title: 'Omnidirectional album rearrangement and edge/centre grouping',
+    description:
+        'Drag any album left, right, up, or down with centre-locked hit testing to shift and swap grid positions smoothly across rows, or drop onto the centre of another album to group them together.',
   ),
   SolariumFeatureEntry(
     icon: Icons.folder_off_outlined,

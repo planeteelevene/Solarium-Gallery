@@ -2210,24 +2210,39 @@ class GalleryController extends ChangeNotifier {
     String targetId, {
     bool insertAfter = false,
     bool insertAtRowStart = false,
+    String? edge,
     int? gridColumns,
   }) {
     if (draggedId == targetId) return;
     final oldIdx = _albums.indexWhere((a) => a.id == draggedId);
     final targetIdx = _albums.indexWhere((a) => a.id == targetId);
     if (oldIdx == -1 || targetIdx == -1) return;
-    final targetRowStart = insertAtRowStart && gridColumns != null && gridColumns > 1
-        ? (targetIdx ~/ gridColumns) * gridColumns
-        : targetIdx;
+
     final moved = _albums.removeAt(oldIdx);
     final adjustedTargetIdx = _albums.indexWhere((a) => a.id == targetId);
     final int insertIdx;
-    if (insertAtRowStart) {
-      insertIdx = oldIdx < targetRowStart ? targetRowStart - 1 : targetRowStart;
-    } else if (insertAfter) {
-      insertIdx = adjustedTargetIdx + 1;
-    } else {
-      insertIdx = adjustedTargetIdx;
+    switch (edge) {
+      case 'left':
+        insertIdx = adjustedTargetIdx;
+      case 'right':
+        insertIdx = adjustedTargetIdx + 1;
+      case 'top':
+        insertIdx = oldIdx < targetIdx ? adjustedTargetIdx : adjustedTargetIdx;
+      case 'bottom':
+        insertIdx = adjustedTargetIdx + 1;
+      default:
+        if (insertAtRowStart) {
+          final targetRowStart = gridColumns != null && gridColumns > 1
+              ? (targetIdx ~/ gridColumns) * gridColumns
+              : targetIdx;
+          insertIdx = oldIdx < targetRowStart
+              ? targetRowStart - 1
+              : targetRowStart;
+        } else if (insertAfter) {
+          insertIdx = adjustedTargetIdx + 1;
+        } else {
+          insertIdx = adjustedTargetIdx;
+        }
     }
     _albums.insert(insertIdx.clamp(0, _albums.length), moved);
     _albumSortMode = AlbumSortMode.custom;

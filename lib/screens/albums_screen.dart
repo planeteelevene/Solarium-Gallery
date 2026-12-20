@@ -32,7 +32,14 @@ Route<T> _fadeAlbumRoute<T>(Widget page) => PageRouteBuilder<T>(
   pageBuilder: (_, _, _) => page,
 );
 
-enum _AlbumDropZone { none, group, reorderLeft, reorderRight, reorderTop }
+enum _AlbumDropZone {
+  none,
+  group,
+  reorderLeft,
+  reorderRight,
+  reorderTop,
+  reorderBottom,
+}
 
 class AlbumsScreen extends StatefulWidget {
   const AlbumsScreen({super.key, required this.controller});
@@ -2976,12 +2983,20 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             },
                             onReorderOnto: (draggedId, zone) {
                               HapticFeedback.lightImpact();
+                              final edge = switch (zone) {
+                                _AlbumDropZone.reorderLeft => 'left',
+                                _AlbumDropZone.reorderRight => 'right',
+                                _AlbumDropZone.reorderTop => 'top',
+                                _AlbumDropZone.reorderBottom => 'bottom',
+                                _ => 'left',
+                              };
                               ctrl.reorderAlbumById(
                                 draggedId,
                                 album.id,
-                                insertAfter: zone == _AlbumDropZone.reorderRight,
-                                insertAtRowStart:
-                                    zone == _AlbumDropZone.reorderTop,
+                                edge: edge,
+                                insertAfter:
+                                    zone == _AlbumDropZone.reorderRight ||
+                                    zone == _AlbumDropZone.reorderBottom,
                                 gridColumns: ctrl.albumGridColumns,
                               );
                             },
@@ -4949,23 +4964,30 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
   _AlbumDropZone _resolveZone(Offset globalOffset) {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return _AlbumDropZone.group;
-    final local = box.globalToLocal(globalOffset);
+    // details.offset is the top-left corner of the dragged feedback tile, so
+    // shift to its visual centre for accurate omnidirectional hit testing.
+    final feedbackCentre =
+        globalOffset + Offset(box.size.width * 0.5, box.size.height * 0.5);
+    final local = box.globalToLocal(feedbackCentre);
     final ratioX = (local.dx / box.size.width).clamp(0.0, 1.0);
     final ratioY = (local.dy / box.size.height).clamp(0.0, 1.0);
-    const edgeThreshold = 0.22;
+    const edgeThreshold = 0.25;
     final distLeft = ratioX;
     final distRight = 1.0 - ratioX;
     final distTop = ratioY;
-    final distSide = distLeft <= distRight ? distLeft : distRight;
-    final minEdgeDist = distTop <= distSide ? distTop : distSide;
+    final distBottom = 1.0 - ratioY;
+    final minX = distLeft <= distRight ? distLeft : distRight;
+    final minY = distTop <= distBottom ? distTop : distBottom;
+    final minEdgeDist = minX <= minY ? minX : minY;
     if (minEdgeDist > edgeThreshold) return _AlbumDropZone.group;
-    if (distTop <= distLeft && distTop <= distRight) {
-      return _AlbumDropZone.reorderTop;
+    if (minY < minX) {
+      return distTop <= distBottom
+          ? _AlbumDropZone.reorderTop
+          : _AlbumDropZone.reorderBottom;
     }
-    if (distLeft <= distRight) {
-      return _AlbumDropZone.reorderLeft;
-    }
-    return _AlbumDropZone.reorderRight;
+    return distLeft <= distRight
+        ? _AlbumDropZone.reorderLeft
+        : _AlbumDropZone.reorderRight;
   }
 
   @override
@@ -4992,7 +5014,8 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
         setState(() => _dropZone = _AlbumDropZone.none);
         if (zone == _AlbumDropZone.reorderLeft ||
             zone == _AlbumDropZone.reorderRight ||
-            zone == _AlbumDropZone.reorderTop) {
+            zone == _AlbumDropZone.reorderTop ||
+            zone == _AlbumDropZone.reorderBottom) {
           widget.onReorderOnto(details.data, zone);
         } else {
           widget.onGroupOnto(details.data);
@@ -5056,29 +5079,50 @@ class _DraggableAlbumGridTileState extends State<_DraggableAlbumGridTile> {
         } else if (isTargeted &&
             (_dropZone == _AlbumDropZone.reorderLeft ||
                 _dropZone == _AlbumDropZone.reorderRight ||
-                _dropZone == _AlbumDropZone.reorderTop)) {
-          final isTop = _dropZone == _AlbumDropZone.reorderTop;
+                _dropZone == _AlbumDropZone.reorderTop ||
+                _dropZone == _AlbumDropZone.reorderBottom)) {
+          final isHorizontalEdge =
+              _dropZone == _AlbumDropZone.reorderTop ||
+              _dropZone == _AlbumDropZone.reorderBottom;
+          final shiftOffset = switch (_dropZone) {
+            _AlbumDropZone.reorderLeft => const Offset(0.05, 0),
+            _AlbumDropZone.reorderRight => const Offset(-0.05, 0),
+            _AlbumDropZone.reorderTop => const Offset(0, 0.05),
+            _AlbumDropZone.reorderBottom => const Offset(0, -0.05),
+            _ => Offset.zero,
+          };
           wrapped = IgnorePointer(
             child: Stack(
               fit: StackFit.expand,
               children: [
-                tile,
+                AnimatedSlide(
+                  offset: shiftOffset,
+                  duration: const Duration(milliseconds: 140),
+                  curve: Curves.easeOutBack,
+                  child: AnimatedScale(
+                    scale: 0.96,
+                    duration: const Duration(milliseconds: 120),
+                    curve: Curves.easeOutCubic,
+                    child: tile,
+                  ),
+                ),
                 Align(
                   alignment: switch (_dropZone) {
                     _AlbumDropZone.reorderLeft => Alignment.centerLeft,
                     _AlbumDropZone.reorderRight => Alignment.centerRight,
                     _AlbumDropZone.reorderTop => Alignment.topCenter,
+                    _AlbumDropZone.reorderBottom => Alignment.bottomCenter,
                     _ => Alignment.centerLeft,
                   },
                   child: Container(
-                    width: isTop ? null : 4,
-                    height: isTop ? 4 : null,
-                    margin: isTop
-                        ? const EdgeInsets.symmetric(horizontal: 4)
-                        : const EdgeInsets.symmetric(vertical: 4),
+                    width: isHorizontalEdge ? null : 5,
+                    height: isHorizontalEdge ? 5 : null,
+                    margin: isHorizontalEdge
+                        ? const EdgeInsets.symmetric(horizontal: 6)
+                        : const EdgeInsets.symmetric(vertical: 6),
                     decoration: BoxDecoration(
                       color: widget.palette.sliderActive,
-                      borderRadius: BorderRadius.circular(2),
+                      borderRadius: BorderRadius.circular(999),
                     ),
                   ),
                 ),
