@@ -2178,21 +2178,6 @@ class _SettingsScreenState extends State<SettingsScreen>
               },
             ),
           if (_matchesQuery('Privacy & Vault', [
-            'Show Hidden Items',
-            'hidden',
-            'private',
-          ]))
-            _SwitchSettingsRow(
-              palette: palette,
-              icon: Icons.visibility_off_outlined,
-              title: 'Show Hidden Items',
-              subtitle: settings.showHiddenItems
-                  ? 'Hidden media is visible in album folders'
-                  : 'Hidden media stays out of normal album views',
-              value: settings.showHiddenItems,
-              onChanged: ctrl.setShowHiddenItems,
-            ),
-          if (_matchesQuery('Privacy & Vault', [
             'Excluded Folders',
             'excluded',
             'include folder',
