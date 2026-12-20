@@ -2479,7 +2479,7 @@ class _SettingsScreenState extends State<SettingsScreen>
         ];
 
         final aboutRows = <Widget>[
-          if (_matchesQuery('About', [
+          if (_matchesQuery('About & Features', [
             'Solarium Gallery',
             'Version 1.0.2',
             'features',
