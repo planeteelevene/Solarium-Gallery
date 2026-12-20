@@ -253,15 +253,6 @@ class _VaultScreenState extends State<VaultScreen> {
                                           confirmLabel: 'Restore folder',
                                         );
                                     if (!confirmed || !context.mounted) return;
-                                    final ok = await _authenticateVaultFolder(
-                                      context,
-                                      widget.controller,
-                                      palette,
-                                      title: 'Restore "${group.title}"',
-                                      subtitle:
-                                          'Use fingerprint to restore this folder',
-                                    );
-                                    if (!ok || !context.mounted) return;
                                     widget.controller.restoreVaultAlbumGroup(
                                       group.vaultBatchId,
                                     );

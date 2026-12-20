@@ -202,11 +202,16 @@ class PhotoManagerMediaService implements DeviceMediaService {
   @override
   Future<List<AlbumItem>> fetchAlbums() async {
     if (Platform.isAndroid) {
-      // Trigger a lightweight background scan of common GIF directories so
-      // freshly downloaded image/gif files are indexed by MediaStore.
-      unawaited(
-        _channel.invokeMethod<void>('rescanGifFolders').catchError((_) {}),
-      );
+      // Wait briefly for MediaScanner to index freshly downloaded image/gif
+      // files across Download/Pictures/DCIM (up to depth 2) before querying.
+      try {
+        final stats = await _channel
+            .invokeMethod<dynamic>('rescanGifFolders')
+            .timeout(const Duration(milliseconds: 1500));
+        if (kDebugMode && stats != null) {
+          debugPrint('[SolariumGIF] rescanGifFolders => $stats');
+        }
+      } catch (_) {}
     }
     final filter = FilterOptionGroup(
       imageOption: const FilterOption(
@@ -217,7 +222,10 @@ class PhotoManagerMediaService implements DeviceMediaService {
         needTitle: true,
         sizeConstraint: SizeConstraint(ignoreSize: true),
       ),
-      orders: [const OrderOption(type: OrderOptionType.createDate, asc: false)],
+      orders: [
+        const OrderOption(type: OrderOptionType.updateDate, asc: false),
+        const OrderOption(type: OrderOptionType.createDate, asc: false),
+      ],
     );
 
     final results = await Future.wait([

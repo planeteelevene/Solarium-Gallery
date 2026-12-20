@@ -4037,14 +4037,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                 _HeaderActionChip(
                   palette: palette,
                   label: 'Restore all',
-                  onTap: () async {
-                    final ok = await _authenticateForVaultLock(
-                      ctrl,
-                      palette,
-                      title: 'Restore Vault',
-                      subtitle: 'Authenticate to restore all locked albums and items',
-                    );
-                    if (!ok || !mounted) return;
+                  onTap: () {
                     for (final g in List<VaultAlbumGroup>.from(groups)) {
                       ctrl.restoreVaultAlbumGroup(g.vaultBatchId);
                     }
@@ -4223,16 +4216,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                           if (!confirmed || !context.mounted) {
                                             return;
                                           }
-                                          final ok =
-                                              await _authenticateForVaultLock(
-                                                ctrl,
-                                                palette,
-                                                title:
-                                                    'Restore "${group.title}"',
-                                                subtitle:
-                                                    'Authenticate to restore this album from Vault',
-                                              );
-                                          if (!ok || !context.mounted) return;
                                           ctrl.restoreVaultAlbumGroup(
                                             group.vaultBatchId,
                                           );

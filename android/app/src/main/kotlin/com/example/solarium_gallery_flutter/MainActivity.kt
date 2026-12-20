@@ -172,6 +172,8 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                     "rescanGifFolders" -> {
                         thumbExecutor.execute {
+                            var scannedCount = 0
+                            var skippedCount = 0
                             try {
                                 val root = Environment.getExternalStorageDirectory()
                                 if (root != null) {
@@ -179,32 +181,52 @@ class MainActivity : FlutterFragmentActivity() {
                                         File(root, "Download"),
                                         File(root, "Downloads"),
                                         File(root, "Pictures"),
-                                        File(root, "Pictures/GIFs"),
-                                        File(root, "Pictures/Gifs"),
                                         File(root, "DCIM"),
-                                        File(root, "DCIM/GIFs"),
                                     )
-                                    val gifPaths = ArrayList<String>()
-                                    for (dir in candidateDirs) {
-                                        if (!dir.exists() || !dir.isDirectory) continue
-                                        dir.listFiles()?.forEach { f ->
-                                            if (f.isFile && f.extension.equals("gif", ignoreCase = true) && f.length() > 0L) {
-                                                gifPaths.add(f.absolutePath)
+                                    val gifPaths = LinkedHashSet<String>()
+                                    fun collectGifs(dir: File, depth: Int) {
+                                        if (depth > 2 || !dir.exists() || !dir.isDirectory) return
+                                        val name = dir.name
+                                        if (name.startsWith(".") || name.equals("thumbnails", true)) return
+                                        val children = dir.listFiles() ?: return
+                                        for (f in children) {
+                                            if (f.isDirectory) {
+                                                collectGifs(f, depth + 1)
+                                            } else if (f.isFile && f.extension.equals("gif", ignoreCase = true)) {
+                                                if (f.length() > 0L) {
+                                                    gifPaths.add(f.absolutePath)
+                                                } else {
+                                                    skippedCount++
+                                                }
                                             }
                                         }
                                     }
+                                    for (dir in candidateDirs) {
+                                        collectGifs(dir, 0)
+                                    }
                                     if (gifPaths.isNotEmpty()) {
+                                        val paths = gifPaths.toTypedArray()
+                                        val mimes = Array(paths.size) { "image/gif" }
+                                        val latch = java.util.concurrent.CountDownLatch(paths.size)
                                         MediaScannerConnection.scanFile(
                                             this,
-                                            gifPaths.distinct().toTypedArray(),
-                                            Array(gifPaths.distinct().size) { "image/gif" },
-                                            null
-                                        )
+                                            paths,
+                                            mimes
+                                        ) { _, uri ->
+                                            if (uri != null) scannedCount++ else skippedCount++
+                                            latch.countDown()
+                                        }
+                                        latch.await(1200L, java.util.concurrent.TimeUnit.MILLISECONDS)
                                     }
                                 }
-                            } catch (_: Exception) {}
+                            } catch (e: Exception) {
+                                android.util.Log.d("SolariumGIF", "rescanGifFolders error: ${e.message}")
+                            }
+                            android.util.Log.d("SolariumGIF", "rescanGifFolders done: scanned=$scannedCount skipped=$skippedCount")
+                            Handler(Looper.getMainLooper()).post {
+                                result.success(mapOf("scanned" to scannedCount, "skipped" to skippedCount))
+                            }
                         }
-                        result.success(true)
                     }
                     "cancelFastThumbnail" -> {
                         val key = call.argument<String>("key")
