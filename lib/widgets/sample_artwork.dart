@@ -785,13 +785,13 @@ enum SolariumLoaderShape {
 class SolariumLoaderConfig {
   const SolariumLoaderConfig({
     this.shapes = defaultShapes,
-    this.beatDuration = const Duration(milliseconds: 650),
-    this.morphFraction = 0.72,
+    this.beatDuration = const Duration(milliseconds: 1400),
+    this.morphFraction = 0.78,
     this.filled = true,
     this.strokeWidth = 3.0,
     this.cornerRounding = 1.0,
     this.containerScale = 1.48,
-    this.rotationTurnsPerCycle = 1.0,
+    this.rotationTurnsPerCycle = 0.75,
     this.showTrackRing = false,
   });
 
@@ -853,20 +853,31 @@ class SolariumExpressiveLoader extends StatefulWidget {
       _SolariumExpressiveLoaderState();
 }
 
+/// Process-wide clock so the Material You morphing logo/loader keeps running
+/// continuously across navigation, rebuilds, scrolling, and scans without ever
+/// resetting or pausing.
+final Stopwatch _globalMorphStopwatch = Stopwatch()..start();
+
 class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
+  late final int _cycleDurationUs =
+      (widget.config.beatDuration.inMilliseconds *
+              widget.config.shapes.length.clamp(1, 32)) *
+          1000;
+  late final AnimationController _ticker = AnimationController(
     vsync: this,
-    duration: Duration(
-      milliseconds:
-          widget.config.beatDuration.inMilliseconds *
-          widget.config.shapes.length.clamp(1, 32),
-    ),
+    duration: const Duration(seconds: 1),
   )..repeat();
+
+  double get _continuousProgress {
+    if (_cycleDurationUs <= 0) return 0.0;
+    return (_globalMorphStopwatch.elapsedMicroseconds % _cycleDurationUs) /
+        _cycleDurationUs;
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _ticker.dispose();
     super.dispose();
   }
 
@@ -878,18 +889,20 @@ class _SolariumExpressiveLoaderState extends State<SolariumExpressiveLoader>
         widget.containerColor ??
         scheme.onSurface.withValues(alpha: 0.10);
 
-    final indicator = SizedBox(
-      width: widget.size,
-      height: widget.size,
-      child: RepaintBoundary(
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (_, _) => CustomPaint(
-            painter: _M3ExpressiveLoadingPainter(
-              progress: _controller.value,
-              color: indicatorColor,
-              trackColor: trackColor,
-              config: widget.config,
+    final indicator = IgnorePointer(
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _ticker,
+            builder: (_, _) => CustomPaint(
+              painter: _M3ExpressiveLoadingPainter(
+                progress: _continuousProgress,
+                color: indicatorColor,
+                trackColor: trackColor,
+                config: widget.config,
+              ),
             ),
           ),
         ),

@@ -2799,15 +2799,17 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          SolariumExpressiveLoader(
-                            color: palette.textPrimary,
-                            containerColor: palette.textSecondary.withValues(
-                              alpha: 0.10,
-                            ),
-                            contained: true,
-                            size: 64,
-                            config: const SolariumLoaderConfig(
-                              showTrackRing: true,
+                          IgnorePointer(
+                            child: SolariumExpressiveLoader(
+                              color: palette.textPrimary,
+                              containerColor: palette.textSecondary.withValues(
+                                alpha: 0.10,
+                              ),
+                              contained: true,
+                              size: 64,
+                              config: const SolariumLoaderConfig(
+                                showTrackRing: true,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 22),
