@@ -1272,7 +1272,8 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
     return _thumbProviders[key] = provider;
   }
 
-  static const int _maxConcurrentAnimatedTiles = 6;
+  static const int _maxConcurrentAnimatedTiles = 10;
+  static const int _maxAnimatedPreviewBytes = 12 * 1024 * 1024;
   static int _activeAnimatedTiles = 0;
   static final Set<String> _failedAnimatedPaths = <String>{};
 
@@ -1329,10 +1330,21 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
       _previewPath = _NativeThumbDiskBridge.lookupAnyForAsset(widget.asset.id);
     }
     if (widget.animated && _activeAnimatedTiles < _maxConcurrentAnimatedTiles) {
+      bool fitsSizeGuard(String p) {
+        try {
+          final f = File(p);
+          return f.existsSync() && f.lengthSync() <= _maxAnimatedPreviewBytes;
+        } catch (_) {
+          return false;
+        }
+      }
+
       final cachedGif = _NativeThumbDiskBridge.lookupFilePathSync(
         widget.asset.id,
       );
-      if (cachedGif != null && !_failedAnimatedPaths.contains(cachedGif)) {
+      if (cachedGif != null &&
+          !_failedAnimatedPaths.contains(cachedGif) &&
+          fitsSizeGuard(cachedGif)) {
         _animatedGifPath = cachedGif;
         _holdsAnimatedSlot = true;
         _activeAnimatedTiles++;
@@ -1342,7 +1354,8 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
           if (gifPath != null &&
               gifPath.isNotEmpty &&
               !_failedAnimatedPaths.contains(gifPath) &&
-              _activeAnimatedTiles < _maxConcurrentAnimatedTiles) {
+              _activeAnimatedTiles < _maxConcurrentAnimatedTiles &&
+              fitsSizeGuard(gifPath)) {
             _holdsAnimatedSlot = true;
             _activeAnimatedTiles++;
             setState(() => _animatedGifPath = gifPath);

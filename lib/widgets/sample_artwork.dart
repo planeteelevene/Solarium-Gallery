@@ -58,6 +58,9 @@ class AlbumCoverArtwork extends StatelessWidget {
                 liveCoverAsset != null ? const SizedBox.shrink() : fallback,
           )
         : null;
+    final liveIsGif = liveCoverAsset != null &&
+        ((liveCoverAsset.mimeType ?? '').toLowerCase().contains('gif') ||
+            (liveCoverAsset.title ?? '').toLowerCase().endsWith('.gif'));
     final Widget artwork;
     if (album.isGroup && !album.hasLockedCustomCover) {
       artwork = GroupedAlbumArtwork(album: album);
@@ -71,6 +74,7 @@ class AlbumCoverArtwork extends StatelessWidget {
             asset: liveCoverAsset,
             size: 540,
             fit: BoxFit.cover,
+            animated: liveIsGif,
             pinInCache: true,
             placeholder: const SizedBox.shrink(),
           ),
@@ -82,6 +86,7 @@ class AlbumCoverArtwork extends StatelessWidget {
         asset: liveCoverAsset,
         size: 540,
         fit: BoxFit.cover,
+        animated: liveIsGif,
         pinInCache: true,
         placeholder: fallback,
       );
@@ -546,10 +551,9 @@ class MediaArtworkTile extends StatelessWidget {
               asset: item.assetEntity!,
               size: thumbnailSize,
               fit: fit,
-              // Disable simultaneous animated full-file GIF decoding in dense
-              // grids (6x/7x+) to prevent decoder starvation and glitch tiles;
-              // first-frame thumbnails render crisply and the viewer animates.
-              animated: item.isGif && thumbnailSize > 240,
+              // Animate visible GIF previews with DeviceAssetThumbnail's
+              // concurrency cap, file-size guard, and static first-frame fallback.
+              animated: item.isGif,
               placeholder: fallback,
             );
     } else {
