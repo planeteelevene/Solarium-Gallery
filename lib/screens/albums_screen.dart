@@ -531,11 +531,13 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
     SolariumPalette palette, {
     required String title,
     required String message,
+    String confirmLabel = 'Delete',
   }) => showSolariumDeleteConfirmation(
     context: context,
     palette: palette,
     title: title,
     message: message,
+    confirmLabel: confirmLabel,
   );
 
   Future<bool> _authenticateForVaultLock(
@@ -582,11 +584,16 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         widget.controller.settings,
         MediaQuery.platformBrightnessOf(context),
       );
+      final single = selected.length == 1 ? selected.single : null;
       final confirmed = await _confirmPermanentTrashDelete(
         palette,
-        title:
-            'Delete ${selected.length} folder${selected.length == 1 ? '' : 's'}?',
-        message: 'Selected folders and their items will be deleted.',
+        title: single != null
+            ? 'Delete "${single.title}"?'
+            : 'Delete ${selected.length} folders?',
+        message: single != null
+            ? '${single.displayItemCount} ${single.displayItemCount == 1 ? 'item' : 'items'} · ${single.displaySize}\n\nThis album will be moved to Trash.'
+            : 'Selected folders and their items will be moved to Trash.',
+        confirmLabel: single != null ? 'Delete album' : 'Delete folders',
       );
       if (!confirmed || !mounted) return;
     }
@@ -3161,10 +3168,13 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
   }
 
   Widget _buildTrashBody(GalleryController ctrl, SolariumPalette palette) {
-    final items = ctrl.trashItems;
+    final allItems = ctrl.trashItems;
+    final groups = ctrl.trashAlbumGroups;
+    final items = ctrl.looseTrashItems;
     _latestTrashItems = items;
     final allSelected =
         items.isNotEmpty && _trashSelectedIds.length == items.length;
+    final isEmpty = allItems.isEmpty && groups.isEmpty;
 
     return Listener(
       onPointerDown: _onTrashPointerDown,
@@ -3234,12 +3244,14 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             ),
                           ),
                           Text(
-                            items.isEmpty
+                            isEmpty
                                 ? (ctrl.settings.trashAutoDelete ==
                                           TrashAutoDeleteOption.off
                                       ? 'Auto-deletes manually'
                                       : 'Auto-deletes after ${ctrl.settings.trashAutoDelete.name.replaceAll('days', '')} days')
-                                : '${items.length} items · Hold & drag to select',
+                                : groups.isNotEmpty
+                                ? '${groups.length} deleted ${groups.length == 1 ? 'album' : 'albums'} · ${allItems.length} ${allItems.length == 1 ? 'item' : 'items'}'
+                                : '${allItems.length} items · Hold & drag to select',
                             style: TextStyle(
                               color: palette.textSecondary,
                               fontSize: 11.5,
@@ -3249,7 +3261,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                         ],
                       ),
                     ),
-                    if (items.isNotEmpty)
+                    if (!isEmpty)
                       PopupMenuButton<String>(
                         color: palette.elevated,
                         shape: RoundedRectangleBorder(
@@ -3356,7 +3368,7 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                 ),
               ),
             ),
-            if (items.isEmpty)
+            if (isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
@@ -3372,63 +3384,246 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                   ),
                 ),
               )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(0, 0, 0, 150),
-                sliver: SliverGrid(
-                  key: _trashGridKey,
-                  delegate: SliverChildBuilderDelegate((context, index) {
-                    final item = items[index];
-                    final isSelected = _trashSelectedIds.contains(item.id);
-                    final trashCols = ctrl.settings.gridColumns.clamp(1, 32);
-                    return GestureDetector(
-                      onTap: () {
-                        if (_suppressNextTrashTap) {
-                          _suppressNextTrashTap = false;
-                          return;
-                        }
-                        if (_trashSelectionMode) {
-                          HapticFeedback.lightImpact();
-                          setState(() {
-                            if (isSelected) {
-                              _trashSelectedIds.remove(item.id);
-                            } else {
-                              _trashSelectedIds.add(item.id);
-                            }
-                          });
-                        } else {
-                          _openMediaViewer(items, index, 'Trash');
-                        }
-                      },
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          MediaArtworkTile(
-                            item: item,
-                            showBadges: true,
-                            thumbnailSize: trashCols >= 6
-                                ? 240
-                                : (trashCols >= 4 ? 360 : 540),
-                          ),
-                          if (_trashSelectionMode)
-                            IgnorePointer(
-                              child: SelectionTileOverlay(
-                                isSelected: isSelected,
-                                palette: palette,
-                              ),
-                            ),
-                        ],
+            else ...[
+              if (groups.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Text(
+                      'DELETED ALBUMS',
+                      style: TextStyle(
+                        color: palette.textSecondary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.0,
                       ),
-                    );
-                  }, childCount: items.length),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: ctrl.settings.gridColumns.clamp(1, 32),
-                    crossAxisSpacing: 1.5,
-                    mainAxisSpacing: 1.5,
-                    childAspectRatio: 1.0,
+                    ),
                   ),
                 ),
-              ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    14,
+                    0,
+                    14,
+                    items.isEmpty ? 150 : 18,
+                  ),
+                  sliver: SliverList.separated(
+                    itemCount: groups.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final group = groups[index];
+                      final groupItems = ctrl.trashItemsForGroup(
+                        group.trashBatchId,
+                      );
+                      final displayCount = groupItems.isNotEmpty
+                          ? groupItems.length
+                          : group.itemCount;
+                      final coverItem =
+                          groupItems.isNotEmpty ? groupItems.first : null;
+                      return Material(
+                        color: palette.elevated,
+                        borderRadius: BorderRadius.circular(18),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => _TrashedAlbumDetailScreen(
+                                  controller: ctrl,
+                                  palette: palette,
+                                  group: group,
+                                ),
+                              ),
+                            );
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: Row(
+                              children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: SizedBox(
+                                    width: 58,
+                                    height: 58,
+                                    child: coverItem != null
+                                        ? MediaArtworkTile(
+                                            item: coverItem,
+                                            showBadges: false,
+                                            thumbnailSize: 220,
+                                          )
+                                        : Container(
+                                            color: palette.background,
+                                            child: Icon(
+                                              Icons.folder_delete_outlined,
+                                              color: palette.textSecondary,
+                                              size: 26,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        group.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: palette.textPrimary,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}',
+                                        style: TextStyle(
+                                          color: palette.textSecondary,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Restore album',
+                                  onPressed: () async {
+                                    final ok = await ctrl
+                                        .restoreTrashAlbumGroup(
+                                          group.trashBatchId,
+                                        );
+                                    if (!context.mounted) return;
+                                    showSolariumToast(
+                                      context,
+                                      ok
+                                          ? 'Restored "${group.title}"'
+                                          : 'Could not restore "${group.title}"',
+                                    );
+                                  },
+                                  icon: Icon(
+                                    Icons.restore_rounded,
+                                    color: palette.accentSoftText,
+                                    size: 22,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete permanently',
+                                  onPressed: () async {
+                                    final confirmed =
+                                        await _confirmPermanentTrashDelete(
+                                          palette,
+                                          title:
+                                              'Delete "${group.title}" permanently?',
+                                          message:
+                                              '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis cannot be undone.',
+                                          confirmLabel: 'Delete permanently',
+                                        );
+                                    if (!confirmed || !mounted) return;
+                                    final ok = await ctrl
+                                        .permanentlyDeleteTrashAlbumGroup(
+                                          group.trashBatchId,
+                                        );
+                                    if (!context.mounted) return;
+                                    showSolariumToast(
+                                      context,
+                                      ok
+                                          ? 'Deleted "${group.title}" permanently'
+                                          : 'Could not delete "${group.title}"',
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.delete_forever_outlined,
+                                    color: Color(0xFFFF8A80),
+                                    size: 22,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+              if (items.isNotEmpty) ...[
+                if (groups.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Text(
+                        'DELETED ITEMS',
+                        style: TextStyle(
+                          color: palette.textSecondary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(0, 0, 0, 150),
+                  sliver: SliverGrid(
+                    key: _trashGridKey,
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final item = items[index];
+                      final isSelected = _trashSelectedIds.contains(item.id);
+                      final trashCols = ctrl.settings.gridColumns.clamp(1, 32);
+                      return GestureDetector(
+                        onTap: () {
+                          if (_suppressNextTrashTap) {
+                            _suppressNextTrashTap = false;
+                            return;
+                          }
+                          if (_trashSelectionMode) {
+                            HapticFeedback.lightImpact();
+                            setState(() {
+                              if (isSelected) {
+                                _trashSelectedIds.remove(item.id);
+                              } else {
+                                _trashSelectedIds.add(item.id);
+                              }
+                            });
+                          } else {
+                            _openMediaViewer(items, index, 'Trash');
+                          }
+                        },
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            MediaArtworkTile(
+                              item: item,
+                              showBadges: true,
+                              thumbnailSize: trashCols >= 6
+                                  ? 240
+                                  : (trashCols >= 4 ? 360 : 540),
+                            ),
+                            if (_trashSelectionMode)
+                              IgnorePointer(
+                                child: SelectionTileOverlay(
+                                  isSelected: isSelected,
+                                  palette: palette,
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    }, childCount: items.length),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: ctrl.settings.gridColumns.clamp(1, 32),
+                      crossAxisSpacing: 1.5,
+                      mainAxisSpacing: 1.5,
+                      childAspectRatio: 1.0,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ],
         ),
       ),
@@ -5214,4 +5409,156 @@ class _RenderNoReveal extends RenderProxyBox {
     Duration duration = Duration.zero,
     Curve curve = Curves.ease,
   }) {}
+}
+
+class _TrashedAlbumDetailScreen extends StatelessWidget {
+  const _TrashedAlbumDetailScreen({
+    required this.controller,
+    required this.palette,
+    required this.group,
+  });
+
+  final GalleryController controller;
+  final SolariumPalette palette;
+  final TrashAlbumGroup group;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final items = controller.trashItemsForGroup(group.trashBatchId);
+        final cols = controller.settings.gridColumns.clamp(1, 32);
+        final displayCount = items.isNotEmpty ? items.length : group.itemCount;
+
+        return Scaffold(
+          backgroundColor: palette.background,
+          appBar: AppBar(
+            backgroundColor: palette.background,
+            surfaceTintColor: Colors.transparent,
+            foregroundColor: palette.textPrimary,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  group.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}',
+                  style: TextStyle(
+                    color: palette.textSecondary,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              IconButton(
+                tooltip: 'Restore album',
+                onPressed: () async {
+                  final ok = await controller.restoreTrashAlbumGroup(
+                    group.trashBatchId,
+                  );
+                  if (!context.mounted) return;
+                  showSolariumToast(
+                    context,
+                    ok
+                        ? 'Restored "${group.title}"'
+                        : 'Could not restore "${group.title}"',
+                  );
+                  if (ok) Navigator.of(context).pop();
+                },
+                icon: Icon(
+                  Icons.restore_rounded,
+                  color: palette.accentSoftText,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete permanently',
+                onPressed: () async {
+                  final confirmed = await showSolariumDeleteConfirmation(
+                    context: context,
+                    palette: palette,
+                    title: 'Delete "${group.title}" permanently?',
+                    message:
+                        '$displayCount ${displayCount == 1 ? 'item' : 'items'} · ${group.displaySize}\n\nThis cannot be undone.',
+                    confirmLabel: 'Delete permanently',
+                  );
+                  if (!confirmed || !context.mounted) return;
+                  final ok = await controller.permanentlyDeleteTrashAlbumGroup(
+                    group.trashBatchId,
+                  );
+                  if (!context.mounted) return;
+                  showSolariumToast(
+                    context,
+                    ok
+                        ? 'Deleted "${group.title}" permanently'
+                        : 'Could not delete "${group.title}"',
+                  );
+                  if (ok) Navigator.of(context).pop();
+                },
+                icon: const Icon(
+                  Icons.delete_forever_outlined,
+                  color: Color(0xFFFF8A80),
+                ),
+              ),
+            ],
+          ),
+          body: items.isEmpty
+              ? Center(
+                  child: Text(
+                    'No remaining items in this trashed album.',
+                    style: TextStyle(
+                      color: palette.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  itemCount: items.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    crossAxisSpacing: 1.5,
+                    mainAxisSpacing: 1.5,
+                    childAspectRatio: 1.0,
+                  ),
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return GestureDetector(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => MediaViewerScreen(
+                              controller: controller,
+                              albumTitle: group.title,
+                              albumId: group.originalAlbumId,
+                              items: items,
+                              initialIndex: index,
+                            ),
+                          ),
+                        );
+                      },
+                      child: MediaArtworkTile(
+                        item: item,
+                        showBadges: true,
+                        thumbnailSize: cols >= 6
+                            ? 240
+                            : (cols >= 4 ? 360 : 540),
+                      ),
+                    );
+                  },
+                ),
+        );
+      },
+    );
+  }
 }

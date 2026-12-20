@@ -1328,10 +1328,7 @@ Future<void> showFolderContextMenu({
       return ListenableBuilder(
         listenable: controller,
         builder: (menuContext, _) {
-          final currentAlbum = controller.allAlbums.firstWhere(
-            (a) => a.id == album.id,
-            orElse: () => album,
-          );
+          final currentAlbum = controller.findAlbumById(album.id) ?? album;
           final surfaceColor = palette.menuSurface;
 
           final card = Material(

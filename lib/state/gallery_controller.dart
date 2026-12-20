@@ -131,6 +131,7 @@ class GalleryController extends ChangeNotifier {
   final DeviceMediaService _mediaService;
   final List<AlbumItem> _albums;
   final List<MediaItem> _trashItems;
+  final List<TrashAlbumGroup> _trashAlbumGroups = [];
   final List<MediaItem> _vaultItems;
   final List<DiscoveredDirectory> _discoveredDirectories = [];
   final Set<String> _loadingAlbumIds = <String>{};
@@ -696,6 +697,107 @@ class GalleryController extends ChangeNotifier {
 
   bool get showNavigationHint => _showNavigationHint;
   List<MediaItem> get trashItems => List.unmodifiable(_trashItems);
+  List<TrashAlbumGroup> get trashAlbumGroups =>
+      List.unmodifiable(_trashAlbumGroups);
+
+  List<MediaItem> trashItemsForGroup(String trashBatchId) {
+    TrashAlbumGroup? group;
+    for (final g in _trashAlbumGroups) {
+      if (g.trashBatchId == trashBatchId) {
+        group = g;
+        break;
+      }
+    }
+    final idSet = group?.itemIds.toSet() ?? const <String>{};
+    return _trashItems
+        .where(
+          (m) => m.trashBatchId == trashBatchId || idSet.contains(m.id),
+        )
+        .toList();
+  }
+
+  List<MediaItem> get looseTrashItems {
+    if (_trashAlbumGroups.isEmpty) return List.unmodifiable(_trashItems);
+    final groupedBatches = _trashAlbumGroups
+        .map((g) => g.trashBatchId)
+        .toSet();
+    final groupedIds = <String>{};
+    for (final g in _trashAlbumGroups) {
+      groupedIds.addAll(g.itemIds);
+    }
+    return _trashItems
+        .where(
+          (m) =>
+              (m.trashBatchId == null ||
+                  !groupedBatches.contains(m.trashBatchId)) &&
+              !groupedIds.contains(m.id),
+        )
+        .toList();
+  }
+
+  void _persistTrashAlbumGroups() {
+    final prefs = _preferences;
+    if (prefs == null) return;
+    try {
+      final encoded = jsonEncode(
+        _trashAlbumGroups.map((g) => g.toJson()).toList(),
+      );
+      prefs.setString('gallery.trashAlbumGroups', encoded);
+    } catch (_) {}
+  }
+
+  void _loadTrashAlbumGroups(SharedPreferences prefs) {
+    final raw = prefs.getString('gallery.trashAlbumGroups');
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        _trashAlbumGroups
+          ..clear()
+          ..addAll(
+            decoded
+                .whereType<Map>()
+                .map(
+                  (m) => TrashAlbumGroup.fromJson(
+                    Map<String, dynamic>.from(m),
+                  ),
+                )
+                .where((g) => g.trashBatchId.isNotEmpty),
+          );
+      }
+    } catch (_) {}
+  }
+
+  void _pruneTrashAlbumGroups({Set<String>? removedItemIds}) {
+    if (_trashAlbumGroups.isEmpty) return;
+    var changed = false;
+    final currentTrashIds = _trashItems.map((m) => m.id).toSet();
+    for (var i = _trashAlbumGroups.length - 1; i >= 0; i--) {
+      final g = _trashAlbumGroups[i];
+      final nextIds = g.itemIds
+          .where(
+            (id) =>
+                !(removedItemIds?.contains(id) ?? false) &&
+                currentTrashIds.contains(id),
+          )
+          .toList();
+      final hasBatchItems = _trashItems.any(
+        (m) => m.trashBatchId == g.trashBatchId,
+      );
+      if (nextIds.isEmpty && !hasBatchItems) {
+        _trashAlbumGroups.removeAt(i);
+        changed = true;
+      } else if (nextIds.length != g.itemIds.length) {
+        _trashAlbumGroups[i] = g.copyWith(
+          itemIds: nextIds,
+          itemCount: nextIds.isNotEmpty ? nextIds.length : g.itemCount,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _persistTrashAlbumGroups();
+  }
+
   List<MediaItem> get vaultItems => List.unmodifiable(_vaultItems);
   List<DiscoveredDirectory> get discoveredDirectories =>
       List.unmodifiable(_discoveredDirectories);
@@ -2526,19 +2628,6 @@ class GalleryController extends ChangeNotifier {
     if (!isLocalOnly) {
       await verifyStoragePermissionForAction();
     }
-    if (album.items.isNotEmpty) {
-      try {
-        await _mediaService.moveAssetsToTrash(album.items);
-      } catch (_) {
-        return false;
-      }
-      final existingTrashIds = _trashItems.map((m) => m.id).toSet();
-      final added = album.items
-          .where((m) => !existingTrashIds.contains(m.id))
-          .map((m) => m.copyWith(sourceAlbumId: albumId))
-          .toList();
-      _trashItems.insertAll(0, added);
-    }
     String? dirToDelete;
     if (album.pathEntity != null) {
       try {
@@ -2554,6 +2643,48 @@ class GalleryController extends ChangeNotifier {
         : (albumId.startsWith('folder:')
               ? '/storage/emulated/0/Pictures/${album.title}'
               : null);
+    if (album.items.isNotEmpty) {
+      try {
+        await _mediaService.moveAssetsToTrash(album.items);
+      } catch (_) {
+        return false;
+      }
+      final trashBatchId =
+          'trash_${DateTime.now().microsecondsSinceEpoch}_${albumId.hashCode.abs()}';
+      final existingTrashIds = _trashItems.map((m) => m.id).toSet();
+      final added = album.items
+          .where((m) => !existingTrashIds.contains(m.id))
+          .map(
+            (m) => m.copyWith(
+              sourceAlbumId: albumId,
+              trashBatchId: trashBatchId,
+            ),
+          )
+          .toList();
+      _trashItems.insertAll(0, added);
+      final coverAssetId =
+          album.customCoverAssetId ??
+          album.coverAsset?.id ??
+          (added.isNotEmpty ? added.first.assetEntity?.id : null);
+      _trashAlbumGroups.removeWhere((g) => g.trashBatchId == trashBatchId);
+      _trashAlbumGroups.insert(
+        0,
+        TrashAlbumGroup(
+          trashBatchId: trashBatchId,
+          originalAlbumId: albumId,
+          title: album.title,
+          relativePath: dirToDelete ?? album.relativePath,
+          coverPath: album.coverOverridePath ?? album.cachedCoverPath,
+          coverAssetId: coverAssetId,
+          itemCount: added.isNotEmpty ? added.length : album.displayItemCount,
+          displaySize: album.displaySize,
+          sizeBytesMb: album.sizeBytesMb,
+          deletedAtMs: DateTime.now().millisecondsSinceEpoch,
+          itemIds: added.map((m) => m.id).toList(),
+        ),
+      );
+      _persistTrashAlbumGroups();
+    }
     if (album.items.isEmpty && dirToDelete != null) {
       await _mediaService.deleteDirectory(dirToDelete);
     }
@@ -4127,6 +4258,7 @@ class GalleryController extends ChangeNotifier {
       return;
     }
     _trashItems.removeWhere((m) => mediaIds.contains(m.id));
+    _pruneTrashAlbumGroups(removedItemIds: mediaIds);
     for (final item in restoring) {
       final targetId = item.sourceAlbumId;
       if (targetId != null &&
@@ -4158,6 +4290,7 @@ class GalleryController extends ChangeNotifier {
       return false;
     }
     _removeMediaIdsFromState(mediaIds, removeFromTrash: true);
+    _pruneTrashAlbumGroups(removedItemIds: mediaIds);
     _persistAlbumSnapshot();
     notifyListeners();
     if (targets.any(
@@ -4170,18 +4303,85 @@ class GalleryController extends ChangeNotifier {
     return true;
   }
 
-  Future<bool> emptyTrash() async {
-    if (_trashItems.isEmpty) return true;
-    final targets = List<MediaItem>.from(_trashItems);
-    try {
-      await _mediaService.deleteAssetsPermanently(targets);
-    } catch (_) {
-      return false;
-    }
-    _removeMediaIdsFromState(
-      targets.map((m) => m.id).toSet(),
-      removeFromTrash: true,
+  Future<bool> restoreTrashAlbumGroup(String trashBatchId) async {
+    final idx = _trashAlbumGroups.indexWhere(
+      (g) => g.trashBatchId == trashBatchId,
     );
+    if (idx == -1) return false;
+    final group = _trashAlbumGroups[idx];
+    final items = trashItemsForGroup(trashBatchId);
+    if (items.isNotEmpty) {
+      try {
+        await _mediaService.restoreAssetsFromTrash(items);
+      } catch (_) {
+        return false;
+      }
+      final ids = items.map((m) => m.id).toSet();
+      _trashItems.removeWhere((m) => ids.contains(m.id));
+      final existing = findAlbumById(group.originalAlbumId);
+      if (existing != null) {
+        for (final item in items) {
+          _restoreMediaItemToAlbumList(_albums, group.originalAlbumId, item);
+        }
+      } else {
+        _albums.insert(
+          0,
+          AlbumItem(
+            id: group.originalAlbumId,
+            title: group.title,
+            displayItemCount: items.length,
+            displaySize: group.displaySize,
+            sizeBytesMb: group.sizeBytesMb,
+            dateRange: 'Restored',
+            latestDate: '',
+            coverStyle: 0,
+            coverPalette: const [Color(0xFF2B2F36), Color(0xFF1A1D22)],
+            items: items,
+            relativePath: group.relativePath,
+            cachedCoverPath: group.coverPath,
+            hasLoadedAllItems: true,
+          ),
+        );
+      }
+    }
+    _trashAlbumGroups.removeWhere((g) => g.trashBatchId == trashBatchId);
+    _persistTrashAlbumGroups();
+    _exploreIndexComplete = false;
+    _persistAlbumSnapshot();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> permanentlyDeleteTrashAlbumGroup(String trashBatchId) async {
+    final items = trashItemsForGroup(trashBatchId);
+    if (items.isNotEmpty) {
+      final ok = await permanentlyDeleteTrashItems(
+        items.map((m) => m.id).toSet(),
+      );
+      if (!ok) return false;
+    }
+    _trashAlbumGroups.removeWhere((g) => g.trashBatchId == trashBatchId);
+    _persistTrashAlbumGroups();
+    notifyListeners();
+    return true;
+  }
+
+  Future<bool> emptyTrash() async {
+    if (_trashItems.isEmpty && _trashAlbumGroups.isEmpty) return true;
+    final targets = List<MediaItem>.from(_trashItems);
+    if (targets.isNotEmpty) {
+      try {
+        await _mediaService.deleteAssetsPermanently(targets);
+      } catch (_) {
+        return false;
+      }
+      _removeMediaIdsFromState(
+        targets.map((m) => m.id).toSet(),
+        removeFromTrash: true,
+      );
+    }
+    _trashAlbumGroups.clear();
+    _persistTrashAlbumGroups();
     _persistAlbumSnapshot();
     notifyListeners();
     unawaited(_hydrateAndVerifyLockedCovers());
@@ -5589,6 +5789,7 @@ class GalleryController extends ChangeNotifier {
       if (value != null) _tabScrollOffsets[tab] = value;
     }
     _settingsScrollOffset = prefs.getDouble('scroll.settings') ?? 0.0;
+    _loadTrashAlbumGroups(prefs);
     _showNavigationHint =
         !(prefs.getBool('settings.navigationHintDismissed') ?? false);
     _seedExploreSnapshot();

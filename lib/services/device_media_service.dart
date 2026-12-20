@@ -621,7 +621,22 @@ class PhotoManagerMediaService implements DeviceMediaService {
         if (updated >= assets.length) return;
       } catch (_) {}
     }
-    final movedIds = await PhotoManager.editor.android.moveToTrash(assets);
+    const chunkSize = 100;
+    final movedIds = <String>[];
+    for (var i = 0; i < assets.length; i += chunkSize) {
+      final end = (i + chunkSize < assets.length)
+          ? i + chunkSize
+          : assets.length;
+      final chunk = assets.sublist(i, end);
+      try {
+        final ids = await PhotoManager.editor.android.moveToTrash(chunk);
+        movedIds.addAll(ids);
+      } catch (e) {
+        if (movedIds.isEmpty && end >= assets.length) {
+          throw StateError('Could not move items to Trash: $e');
+        }
+      }
+    }
     if (movedIds.isEmpty) {
       throw StateError('Could not move items to Trash');
     }
@@ -648,9 +663,22 @@ class PhotoManagerMediaService implements DeviceMediaService {
         if (updated >= assets.length) return;
       } catch (_) {}
     }
-    final restoredIds = await PhotoManager.editor.android.restoreFromTrash(
-      assets,
-    );
+    const chunkSize = 100;
+    final restoredIds = <String>[];
+    for (var i = 0; i < assets.length; i += chunkSize) {
+      final end = (i + chunkSize < assets.length)
+          ? i + chunkSize
+          : assets.length;
+      final chunk = assets.sublist(i, end);
+      try {
+        final ids = await PhotoManager.editor.android.restoreFromTrash(chunk);
+        restoredIds.addAll(ids);
+      } catch (e) {
+        if (restoredIds.isEmpty && end >= assets.length) {
+          throw StateError('Could not restore items from Trash: $e');
+        }
+      }
+    }
     if (restoredIds.isEmpty) {
       throw StateError('Could not restore items from Trash');
     }

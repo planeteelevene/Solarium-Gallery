@@ -1035,6 +1035,11 @@ class MainActivity : FlutterActivity() {
                         val direct = contentResolver.update(uri, values, null, null)
                         if (direct > 0) direct else contentResolver.update(uri, values, trashedArgs)
                     }
+                } catch (_: android.app.RecoverableSecurityException) {
+                    // Fall back to PhotoManager's OS consent prompt for scoped-storage items.
+                    return updated
+                } catch (_: SecurityException) {
+                    return updated
                 } catch (_: Exception) {
                     0
                 }

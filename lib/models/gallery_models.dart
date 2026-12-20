@@ -91,6 +91,7 @@ class MediaItem {
     this.aspectRatio = 1.0,
     this.assetEntity,
     this.sourceAlbumId,
+    this.trashBatchId,
     this.sizeLabel = '1.2 MB',
   });
 
@@ -108,6 +109,7 @@ class MediaItem {
   final double aspectRatio;
   final AssetEntity? assetEntity;
   final String? sourceAlbumId;
+  final String? trashBatchId;
   final String sizeLabel;
 
   MediaItem copyWith({
@@ -115,6 +117,7 @@ class MediaItem {
     bool? isFavorite,
     bool? isHidden,
     String? sourceAlbumId,
+    String? trashBatchId,
     int? artVariant,
     List<Color>? palette,
   }) {
@@ -133,7 +136,90 @@ class MediaItem {
       aspectRatio: aspectRatio,
       assetEntity: assetEntity,
       sourceAlbumId: sourceAlbumId ?? this.sourceAlbumId,
+      trashBatchId: trashBatchId ?? this.trashBatchId,
       sizeLabel: sizeLabel,
+    );
+  }
+}
+
+class TrashAlbumGroup {
+  const TrashAlbumGroup({
+    required this.trashBatchId,
+    required this.originalAlbumId,
+    required this.title,
+    this.relativePath,
+    this.coverPath,
+    this.coverAssetId,
+    required this.itemCount,
+    required this.displaySize,
+    required this.sizeBytesMb,
+    required this.deletedAtMs,
+    this.itemIds = const [],
+  });
+
+  final String trashBatchId;
+  final String originalAlbumId;
+  final String title;
+  final String? relativePath;
+  final String? coverPath;
+  final String? coverAssetId;
+  final int itemCount;
+  final String displaySize;
+  final double sizeBytesMb;
+  final int deletedAtMs;
+  final List<String> itemIds;
+
+  TrashAlbumGroup copyWith({
+    int? itemCount,
+    String? displaySize,
+    double? sizeBytesMb,
+    List<String>? itemIds,
+  }) {
+    return TrashAlbumGroup(
+      trashBatchId: trashBatchId,
+      originalAlbumId: originalAlbumId,
+      title: title,
+      relativePath: relativePath,
+      coverPath: coverPath,
+      coverAssetId: coverAssetId,
+      itemCount: itemCount ?? this.itemCount,
+      displaySize: displaySize ?? this.displaySize,
+      sizeBytesMb: sizeBytesMb ?? this.sizeBytesMb,
+      deletedAtMs: deletedAtMs,
+      itemIds: itemIds ?? this.itemIds,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'trashBatchId': trashBatchId,
+    'originalAlbumId': originalAlbumId,
+    'title': title,
+    if (relativePath != null) 'relativePath': relativePath,
+    if (coverPath != null) 'coverPath': coverPath,
+    if (coverAssetId != null) 'coverAssetId': coverAssetId,
+    'itemCount': itemCount,
+    'displaySize': displaySize,
+    'sizeBytesMb': sizeBytesMb,
+    'deletedAtMs': deletedAtMs,
+    'itemIds': itemIds,
+  };
+
+  factory TrashAlbumGroup.fromJson(Map<String, dynamic> json) {
+    final rawIds = json['itemIds'];
+    return TrashAlbumGroup(
+      trashBatchId: (json['trashBatchId'] ?? '').toString(),
+      originalAlbumId: (json['originalAlbumId'] ?? '').toString(),
+      title: (json['title'] ?? 'Deleted album').toString(),
+      relativePath: json['relativePath']?.toString(),
+      coverPath: json['coverPath']?.toString(),
+      coverAssetId: json['coverAssetId']?.toString(),
+      itemCount: (json['itemCount'] as num?)?.toInt() ?? 0,
+      displaySize: (json['displaySize'] ?? '0 MB').toString(),
+      sizeBytesMb: (json['sizeBytesMb'] as num?)?.toDouble() ?? 0.0,
+      deletedAtMs: (json['deletedAtMs'] as num?)?.toInt() ?? 0,
+      itemIds: rawIds is List
+          ? rawIds.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+          : const [],
     );
   }
 }

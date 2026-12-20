@@ -1181,12 +1181,14 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
   Future<bool> _confirmDeleteDialog(
     SolariumPalette palette,
     String title,
-    String message,
-  ) => showSolariumDeleteConfirmation(
+    String message, {
+    String confirmLabel = 'Delete',
+  }) => showSolariumDeleteConfirmation(
     context: context,
     palette: palette,
     title: title,
     message: message,
+    confirmLabel: confirmLabel,
   );
 
   Future<void> _showSelectedMediaDetailsSheet({
@@ -1323,17 +1325,21 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     SolariumPalette palette,
     AlbumItem album,
   ) async {
+    final activeAlbum = ctrl.findAlbumById(album.id) ?? album;
     if (!ctrl.settings.deleteInstantly) {
+      final count = activeAlbum.displayItemCount;
+      final itemWord = count == 1 ? 'item' : 'items';
       final confirmed = await _confirmDeleteDialog(
         palette,
-        'Delete "${album.title}"?',
-        'This folder and its items will be removed.',
+        'Delete "${activeAlbum.title}"?',
+        '$count $itemWord · ${activeAlbum.displaySize}\n\nThis album will be moved to Trash.',
+        confirmLabel: 'Delete album',
       );
       if (!confirmed || !mounted) return;
     }
-    await ctrl.ensureAlbumItemsLoaded(album.id, loadAllPages: true);
+    await ctrl.ensureAlbumItemsLoaded(activeAlbum.id, loadAllPages: true);
     if (!mounted) return;
-    final currentAlbum = ctrl.findAlbumById(album.id) ?? album;
+    final currentAlbum = ctrl.findAlbumById(activeAlbum.id) ?? activeAlbum;
     final ok = await ctrl.deleteAlbum(currentAlbum.id);
     if (!mounted) return;
     if (ok) {
