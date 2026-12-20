@@ -546,7 +546,10 @@ class MediaArtworkTile extends StatelessWidget {
               asset: item.assetEntity!,
               size: thumbnailSize,
               fit: fit,
-              animated: item.isGif,
+              // Disable simultaneous animated full-file GIF decoding in dense
+              // grids (6x/7x+) to prevent decoder starvation and glitch tiles;
+              // first-frame thumbnails render crisply and the viewer animates.
+              animated: item.isGif && thumbnailSize > 240,
               placeholder: fallback,
             );
     } else {

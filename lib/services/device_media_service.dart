@@ -1272,11 +1272,17 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
     return _thumbProviders[key] = provider;
   }
 
+  static const int _maxConcurrentAnimatedTiles = 6;
+  static int _activeAnimatedTiles = 0;
+  static final Set<String> _failedAnimatedPaths = <String>{};
+
   String? _filePath;
   String? _previewPath;
   String? _staleFilePath;
   int _staleDim = 240;
   String? _animatedGifPath;
+  bool _holdsAnimatedSlot = false;
+  bool _animatedFailed = false;
   bool _fallbackToProvider = false;
   Timer? _debounceTimer;
 
@@ -1322,16 +1328,23 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
     } else {
       _previewPath = _NativeThumbDiskBridge.lookupAnyForAsset(widget.asset.id);
     }
-    if (widget.animated) {
+    if (widget.animated && _activeAnimatedTiles < _maxConcurrentAnimatedTiles) {
       final cachedGif = _NativeThumbDiskBridge.lookupFilePathSync(
         widget.asset.id,
       );
-      if (cachedGif != null) {
+      if (cachedGif != null && !_failedAnimatedPaths.contains(cachedGif)) {
         _animatedGifPath = cachedGif;
-      } else {
+        _holdsAnimatedSlot = true;
+        _activeAnimatedTiles++;
+      } else if (cachedGif == null) {
         _NativeThumbDiskBridge.resolveFilePath(widget.asset).then((gifPath) {
           if (!mounted || _cacheKey != key) return;
-          if (gifPath != null && gifPath.isNotEmpty) {
+          if (gifPath != null &&
+              gifPath.isNotEmpty &&
+              !_failedAnimatedPaths.contains(gifPath) &&
+              _activeAnimatedTiles < _maxConcurrentAnimatedTiles) {
+            _holdsAnimatedSlot = true;
+            _activeAnimatedTiles++;
             setState(() => _animatedGifPath = gifPath);
           }
         });
@@ -1363,6 +1376,10 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    if (_holdsAnimatedSlot) {
+      _holdsAnimatedSlot = false;
+      if (_activeAnimatedTiles > 0) _activeAnimatedTiles--;
+    }
     final key = _cacheKey;
     _NativeThumbDiskBridge.cancel(key);
     DeviceThumbnailCache.cancel(key);
@@ -1402,7 +1419,23 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
             filterQuality: FilterQuality.medium,
           )
         : (widget.placeholder ?? const ColoredBox(color: Color(0xFF141416)));
-    if (widget.animated && _animatedGifPath != null) {
+    final path = _filePath ?? _previewPath;
+    final staticFallback = path != null
+        ? _buildImageWithPlaceholder(
+            _thumbProviderFor(path, _dim, pin: widget.pinInCache),
+            fallback,
+          )
+        : (_fallbackToProvider
+              ? _buildImageWithPlaceholder(
+                  _AssetThumbnailProvider(widget.asset, _dim),
+                  fallback,
+                )
+              : fallback);
+
+    if (widget.animated &&
+        !_animatedFailed &&
+        _animatedGifPath != null &&
+        !_failedAnimatedPaths.contains(_animatedGifPath!)) {
       final animPath = _animatedGifPath!;
       return Image.file(
         File(animPath),
@@ -1411,20 +1444,37 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
         height: double.infinity,
         gaplessPlayback: true,
         filterQuality: FilterQuality.medium,
-        errorBuilder: (_, _, _) => Center(
-          child: FilledButton.tonalIcon(
-            onPressed: () {
-              const MethodChannel('solarium/device_storage')
-                  .invokeMethod<bool>('openWithExternal', {'path': animPath})
-                  .catchError((_) => false);
-            },
-            icon: const Icon(Icons.open_in_new_rounded, size: 18),
-            label: const Text('Open with...'),
-          ),
-        ),
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) return child;
+          return staticFallback;
+        },
+        errorBuilder: (_, error, _) {
+          if (_failedAnimatedPaths.add(animPath)) {
+            int? byteLen;
+            try {
+              final f = File(animPath);
+              if (f.existsSync()) byteLen = f.lengthSync();
+            } catch (_) {}
+            debugPrint(
+              '[SolariumGIF] grid decode failed id=${widget.asset.id} '
+              'mime=${widget.asset.mimeType} bytes=$byteLen '
+              'path=$animPath err=$error',
+            );
+          }
+          if (!_animatedFailed) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (_holdsAnimatedSlot) {
+                _holdsAnimatedSlot = false;
+                if (_activeAnimatedTiles > 0) _activeAnimatedTiles--;
+              }
+              setState(() => _animatedFailed = true);
+            });
+          }
+          return staticFallback;
+        },
       );
     }
-    final path = _filePath ?? _previewPath;
     if (path != null) {
       return _buildImageWithPlaceholder(
         _thumbProviderFor(path, _dim, pin: widget.pinInCache),
