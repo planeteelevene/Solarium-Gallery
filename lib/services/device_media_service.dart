@@ -1272,9 +1272,6 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
     return _thumbProviders[key] = provider;
   }
 
-  static const int _maxConcurrentAnimatedTiles = 10;
-  static const int _maxAnimatedPreviewBytes = 12 * 1024 * 1024;
-  static int _activeAnimatedTiles = 0;
   static final Set<String> _failedAnimatedPaths = <String>{};
 
   String? _filePath;
@@ -1282,7 +1279,6 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   String? _staleFilePath;
   int _staleDim = 240;
   String? _animatedGifPath;
-  bool _holdsAnimatedSlot = false;
   bool _animatedFailed = false;
   bool _fallbackToProvider = false;
   Timer? _debounceTimer;
@@ -1329,35 +1325,18 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
     } else {
       _previewPath = _NativeThumbDiskBridge.lookupAnyForAsset(widget.asset.id);
     }
-    if (widget.animated && _activeAnimatedTiles < _maxConcurrentAnimatedTiles) {
-      bool fitsSizeGuard(String p) {
-        try {
-          final f = File(p);
-          return f.existsSync() && f.lengthSync() <= _maxAnimatedPreviewBytes;
-        } catch (_) {
-          return false;
-        }
-      }
-
+    if (widget.animated) {
       final cachedGif = _NativeThumbDiskBridge.lookupFilePathSync(
         widget.asset.id,
       );
-      if (cachedGif != null &&
-          !_failedAnimatedPaths.contains(cachedGif) &&
-          fitsSizeGuard(cachedGif)) {
+      if (cachedGif != null && !_failedAnimatedPaths.contains(cachedGif)) {
         _animatedGifPath = cachedGif;
-        _holdsAnimatedSlot = true;
-        _activeAnimatedTiles++;
       } else if (cachedGif == null) {
         _NativeThumbDiskBridge.resolveFilePath(widget.asset).then((gifPath) {
           if (!mounted || _cacheKey != key) return;
           if (gifPath != null &&
               gifPath.isNotEmpty &&
-              !_failedAnimatedPaths.contains(gifPath) &&
-              _activeAnimatedTiles < _maxConcurrentAnimatedTiles &&
-              fitsSizeGuard(gifPath)) {
-            _holdsAnimatedSlot = true;
-            _activeAnimatedTiles++;
+              !_failedAnimatedPaths.contains(gifPath)) {
             setState(() => _animatedGifPath = gifPath);
           }
         });
@@ -1389,10 +1368,6 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
-    if (_holdsAnimatedSlot) {
-      _holdsAnimatedSlot = false;
-      if (_activeAnimatedTiles > 0) _activeAnimatedTiles--;
-    }
     final key = _cacheKey;
     _NativeThumbDiskBridge.cancel(key);
     DeviceThumbnailCache.cancel(key);
@@ -1477,10 +1452,6 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
           if (!_animatedFailed) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
-              if (_holdsAnimatedSlot) {
-                _holdsAnimatedSlot = false;
-                if (_activeAnimatedTiles > 0) _activeAnimatedTiles--;
-              }
               setState(() => _animatedFailed = true);
             });
           }
