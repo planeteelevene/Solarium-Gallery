@@ -19,6 +19,7 @@ import '../widgets/more_options_sheet.dart';
 import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/slideshow_setup_sheet.dart';
+import 'compare_photos_screen.dart';
 import 'crop_editor_screen.dart';
 
 class MediaViewerScreen extends StatefulWidget {
@@ -894,6 +895,27 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
       onUseAs: () async {
         await ctrl.useMediaAs(item);
       },
+      onCompare: item.isVideo
+          ? null
+          : () async {
+              final picked = await showComparePhotoPickerSheet(
+                context: context,
+                controller: ctrl,
+                palette: palette,
+                currentItem: item,
+                currentAlbumId: albumId,
+              );
+              if (picked == null || !mounted) return;
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ComparePhotosScreen(
+                    controller: ctrl,
+                    before: item,
+                    after: picked,
+                  ),
+                ),
+              );
+            },
       onToggleSlideshow: _toggleSlideshow,
       onConfigureSlideshow: () => _showSlideshowOptions(palette),
       onShowDetails: () => _showDetailsDialog(palette, item),

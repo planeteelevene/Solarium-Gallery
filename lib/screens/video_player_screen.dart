@@ -77,6 +77,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   final ValueNotifier<bool> _previewVisibleNotifier = ValueNotifier(false);
   final Map<int, Uint8List> _previewFrames = <int, Uint8List>{};
   final List<int> _previewLru = <int>[];
+  String _previewMediaId = '';
+  int? _pendingPreviewBucketMs;
+  int _previewGeneration = 0;
   final MethodChannel _nativeChannel = const MethodChannel(
     'solarium/device_storage',
   );
@@ -96,6 +99,25 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   VideoPlayerController? _listenedPlayer;
   String? _error;
   late MediaItem _displayItem;
+
+  // Clearly visible MX Player-style Smart Enhance 4x5 colour matrix:
+  // contrast 1.24, Rec. 709 saturation 1.38, balanced offset -18.0 for deeper
+  // blacks and lively, punchy cinema colours without crushing shadows.
+  static const List<double> _kSmartEnhanceMatrix = <double>[
+    1.608, -0.337, -0.031, 0, -18.0,
+    -0.097, 1.368, -0.031, 0, -18.0,
+    -0.097, -0.337, 1.674, 0, -18.0,
+    0, 0, 0, 1, 0,
+  ];
+
+  // Exact identity bypass matrix — kept mounted inside the SAME ColorFiltered
+  // slot so toggling Smart Enhance never unmounts/blinks the video surface.
+  static const List<double> _kIdentityMatrix = <double>[
+    1, 0, 0, 0, 0,
+    0, 1, 0, 0, 0,
+    0, 0, 1, 0, 0,
+    0, 0, 0, 1, 0,
+  ];
 
   static const _speeds = <double>[0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
   static const _moreOrderPrefKey = 'video_player.more_menu.order';
@@ -156,15 +178,29 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (!mounted) return;
     final previousId = _displayItem.id;
     setState(() {
-      if (active != null) _attachPlayerListener(active);
+      if (active != null) {
+        _attachPlayerListener(active);
+      } else if (widget.controller.isSwitchingVideo) {
+        // Detach old surface immediately so Flutter never holds a stale
+        // texture or stretched frame while the next decoder initializes.
+        _player = null;
+      }
       final current = widget.controller.activeVideoItem;
       _displayItem = _resolveLiveDisplayItem(current ?? _displayItem);
     });
     if (_displayItem.id != previousId) {
+      _previewGeneration++;
+      _pendingPreviewBucketMs = null;
+      _previewMediaId = _displayItem.id;
       _previewFrames.clear();
       _previewLru.clear();
       _previewFrameNotifier.value = null;
       _videoPath = null;
+      unawaited(
+        _nativeChannel
+            .invokeMethod<void>('releaseVideoFrameRetriever')
+            .catchError((_) {}),
+      );
       unawaited(_resolveVideoPath());
     }
   }
@@ -176,14 +212,38 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     if (player == null) return;
     if (path == null) {
       await player.setClosedCaptionFile(null);
-    } else {
-      try {
-        await player.setClosedCaptionFile(SubtitleSettings.parse(path));
-      } catch (_) {
-        return;
+      if (mounted) setState(() => _subtitlePath = null);
+      return;
+    }
+    try {
+      final parsed = await SubtitleSettings.parse(path);
+      final cueCount = parsed.captions.length;
+      await player.setClosedCaptionFile(Future<ClosedCaptionFile>.value(parsed));
+      // Refresh caption state cleanly at the current playback position.
+      if (mounted) {
+        setState(() => _subtitlePath = path);
+        final name = path.split('/').last;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              cueCount > 0
+                  ? 'Loaded $name ($cueCount lines)'
+                  : 'No subtitle cues found in $name',
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not load subtitle: $e'),
+            duration: const Duration(seconds: 3),
+          ),
+        );
       }
     }
-    if (mounted) setState(() => _subtitlePath = path);
   }
 
   Future<void> _autoSubtitle() async {
@@ -365,11 +425,18 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _hudIcon.dispose();
     _hudTimer?.cancel();
     _controlHideTimer?.cancel();
+    _previewGeneration++;
+    _pendingPreviewBucketMs = null;
     _previewTimer?.cancel();
     _seekPreviewNotifier.dispose();
     _previewFrameNotifier.dispose();
     _previewXNotifier.dispose();
     _previewVisibleNotifier.dispose();
+    unawaited(
+      _nativeChannel
+          .invokeMethod<void>('releaseVideoFrameRetriever')
+          .catchError((_) {}),
+    );
     _dismissDragOffsetNotifier.dispose();
     _dismissResetController.dispose();
     _nativeChannel.setMethodCallHandler(null);
@@ -560,54 +627,89 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     _scheduleHudDismiss();
   }
 
+  Uint8List? _closestCachedPreview(int bucketMs) {
+    final exact = _previewFrames[bucketMs];
+    if (exact != null) return exact;
+    int? bestKey;
+    int bestDiff = 1 << 30;
+    for (final k in _previewFrames.keys) {
+      final diff = (k - bucketMs).abs();
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestKey = k;
+      }
+    }
+    return bestKey != null ? _previewFrames[bestKey] : null;
+  }
+
   void _showPreviewAt(Duration target, double x) {
     final player = _player;
     final duration = player?.value.duration ?? Duration.zero;
-    final maxSecond = duration.inSeconds > 0 ? duration.inSeconds : 0;
-    final second = target.inSeconds.clamp(0, maxSecond);
+    final maxMs = duration.inMilliseconds > 0 ? duration.inMilliseconds : 0;
+    final clampedMs = target.inMilliseconds.clamp(0, maxMs);
+    // Quantize to 200ms buckets for exact YouTube-level frame scrubbing.
+    final bucketMs = (clampedMs ~/ 200) * 200;
     _previewXNotifier.value = x;
     _previewVisibleNotifier.value = true;
-    final cached = _previewFrames[second];
-    if (cached != null) {
-      _previewFrameNotifier.value = cached;
+    final closest = _closestCachedPreview(bucketMs);
+    if (closest != null) {
+      _previewFrameNotifier.value = closest;
+    }
+    if (_previewFrames.containsKey(bucketMs)) {
+      _pendingPreviewBucketMs = null;
       return;
     }
+    if (_previewMediaId.isEmpty) _previewMediaId = _displayItem.id;
+    // Coalesce rapid drag updates: keep only the latest target timestamp.
+    _pendingPreviewBucketMs = bucketMs;
     if (!_previewRequestInFlight) {
       _previewTimer?.cancel();
-      unawaited(_extractPreviewFrame(second));
-      return;
+      unawaited(_drainPreviewQueue());
     }
-    _previewTimer?.cancel();
-    _previewTimer = Timer(const Duration(milliseconds: 45), () {
-      unawaited(_extractPreviewFrame(second));
-    });
   }
 
-  Future<void> _extractPreviewFrame(int second) async {
-    final path = _videoPath;
-    if (path == null ||
-        _previewRequestInFlight ||
-        _previewFrames.containsKey(second)) {
-      return;
-    }
-    _previewRequestInFlight = true;
-    try {
-      final bytes = await _nativeChannel.invokeMethod<Uint8List>(
-        'extractVideoFrame',
-        {'path': path, 'timeUs': second * Duration.microsecondsPerSecond},
-      );
-      if (!mounted || bytes == null) return;
-      _previewFrames[second] = bytes;
-      _previewLru.remove(second);
-      _previewLru.add(second);
-      while (_previewLru.length > 32) {
-        _previewFrames.remove(_previewLru.removeAt(0));
+  Future<void> _drainPreviewQueue() async {
+    if (_previewRequestInFlight) return;
+    while (mounted && _pendingPreviewBucketMs != null) {
+      final bucketMs = _pendingPreviewBucketMs!;
+      _pendingPreviewBucketMs = null;
+      final path = _videoPath;
+      final mediaId = _displayItem.id;
+      if (path == null || _previewFrames.containsKey(bucketMs)) continue;
+      final gen = _previewGeneration;
+      _previewRequestInFlight = true;
+      try {
+        final bytes = await _nativeChannel.invokeMethod<Uint8List>(
+          'extractVideoFrame',
+          {
+            'path': path,
+            'timeUs': bucketMs * 1000,
+            'maxWidth': 320,
+            'maxHeight': 320,
+            'exact': true,
+          },
+        );
+        if (!mounted ||
+            gen != _previewGeneration ||
+            _previewMediaId != mediaId ||
+            bytes == null) {
+          continue;
+        }
+        _previewFrames[bucketMs] = bytes;
+        _previewLru.remove(bucketMs);
+        _previewLru.add(bucketMs);
+        while (_previewLru.length > 64) {
+          _previewFrames.remove(_previewLru.removeAt(0));
+        }
+        if (_pendingPreviewBucketMs == null ||
+            (_pendingPreviewBucketMs! - bucketMs).abs() <= 400) {
+          _previewFrameNotifier.value = bytes;
+        }
+      } on PlatformException {
+        // Player remains usable if native frame extraction fails.
+      } finally {
+        _previewRequestInFlight = false;
       }
-      _previewFrameNotifier.value = bytes;
-    } on PlatformException {
-      // The player remains usable if native frame extraction is unavailable.
-    } finally {
-      _previewRequestInFlight = false;
     }
   }
 
@@ -1308,9 +1410,58 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         ],
                       ),
                     )
-                  else
+                  else ...[
+                    ListenableBuilder(
+                      listenable: widget.controller,
+                      builder: (ctx, _) {
+                        final enhanced =
+                            widget.controller.settings.videoSmartEnhance;
+                        return SwitchListTile(
+                          secondary: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: palette.accentPill,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.auto_fix_high_rounded,
+                              color: palette.accentPillText,
+                              size: 18,
+                            ),
+                          ),
+                          title: Text(
+                            'Smart Enhance',
+                            style: TextStyle(
+                              color: palette.textPrimary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(
+                            enhanced
+                                ? 'Subtle contrast & colour boost active'
+                                : 'Original video colours',
+                            style: TextStyle(
+                              color: palette.textSecondary,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          value: enhanced,
+                          activeThumbColor: Colors.white,
+                          activeTrackColor: palette.switchActiveTrack,
+                          inactiveThumbColor: palette.textSecondary,
+                          inactiveTrackColor: palette.elevated,
+                          onChanged: (next) {
+                            _haptic();
+                            widget.controller.setVideoSmartEnhance(next);
+                          },
+                        );
+                      },
+                    ),
                     for (final id in visibleIds)
                       _buildMoreMenuTile(sheetContext, palette, id),
+                  ],
                   const SizedBox(height: 8),
                 ],
               ),
@@ -1573,21 +1724,54 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
       widget.controller.settings,
       MediaQuery.platformBrightnessOf(context),
     );
+    final activePlayer = _player;
+    final isSwitching = widget.controller.isSwitchingVideo;
+    final smartEnhance = widget.controller.settings.videoSmartEnhance;
+    final useFlutterFallbackFilter =
+        smartEnhance && !widget.controller.isNativeSmartEnhanceActive;
     final videoContent = Center(
-      child: _initializing
-          ? const SolariumExpressiveLoader(color: Colors.white, size: 48)
+      child: _initializing || isSwitching || activePlayer == null
+          ? (_error != null
+                ? Text(_error!, style: const TextStyle(color: Colors.white))
+                : const SolariumExpressiveLoader(
+                    color: Colors.white,
+                    size: 48,
+                  ))
           : _error != null
           ? Text(_error!, style: const TextStyle(color: Colors.white))
-          : _player == null
-          ? const SizedBox.shrink()
           : ValueListenableBuilder<VideoPlayerValue>(
-              valueListenable: _player!,
-              builder: (context, value, _) => AspectRatio(
-                aspectRatio: value.aspectRatio == 0
-                    ? 16 / 9
-                    : value.aspectRatio,
-                child: VideoPlayer(_player!),
-              ),
+              key: ValueKey('vp_host_${_displayItem.id}_${activePlayer.hashCode}'),
+              valueListenable: activePlayer,
+              builder: (context, value, _) {
+                final size = value.size;
+                final ratio = (size.width > 0 && size.height > 0)
+                    ? size.width / size.height
+                    : (value.aspectRatio > 0 ? value.aspectRatio : 16 / 9);
+                final surface = VideoPlayer(
+                  activePlayer,
+                  key: ValueKey(
+                    'vp_surface_${_displayItem.id}_${activePlayer.hashCode}',
+                  ),
+                );
+                return AspectRatio(
+                  key: ValueKey(
+                    'vp_ratio_${_displayItem.id}_${size.width.round()}x${size.height.round()}',
+                  ),
+                  aspectRatio: ratio,
+                  child: ClipRect(
+                    child: RepaintBoundary(
+                      child: ColorFiltered(
+                        colorFilter: ColorFilter.matrix(
+                          useFlutterFallbackFilter
+                              ? _kSmartEnhanceMatrix
+                              : _kIdentityMatrix,
+                        ),
+                        child: surface,
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
     );
     return PopScope(
@@ -1728,8 +1912,24 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                             return ValueListenableBuilder<double>(
                               valueListenable: _previewXNotifier,
                               builder: (context, x, _) {
-                                final width = MediaQuery.sizeOf(context).width;
-                                final left = (x - 80).clamp(8.0, width - 168.0);
+                                final screenW = MediaQuery.sizeOf(context).width;
+                                final vSize = _player?.value.size ?? Size.zero;
+                                final vRatio =
+                                    (vSize.width > 0 && vSize.height > 0)
+                                    ? (vSize.width / vSize.height).clamp(
+                                        0.56,
+                                        1.9,
+                                      )
+                                    : (16 / 9);
+                                final bubbleW = vRatio < 1.0 ? 104.0 : 168.0;
+                                final bubbleH = (bubbleW / vRatio).clamp(
+                                  88.0,
+                                  168.0,
+                                );
+                                final left = (x - bubbleW / 2).clamp(
+                                  8.0,
+                                  screenW - bubbleW - 8.0,
+                                );
                                 return Align(
                                   alignment: Alignment.bottomLeft,
                                   child: Padding(
@@ -1743,8 +1943,8 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                                               : 156),
                                     ),
                                     child: Container(
-                                      width: 160,
-                                      height: 108,
+                                      width: bubbleW,
+                                      height: bubbleH,
                                       clipBehavior: Clip.antiAlias,
                                       decoration: BoxDecoration(
                                         color: const Color(0xFF111114),

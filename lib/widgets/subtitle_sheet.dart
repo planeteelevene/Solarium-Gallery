@@ -125,7 +125,10 @@ class SubtitleSettings extends ChangeNotifier {
         await for (final e in dir.list(followLinks: false)) {
           if (e is! File) continue;
           final n = e.uri.pathSegments.last.toLowerCase();
-          if ((n.endsWith('.srt') || n.endsWith('.vtt')) &&
+          if ((n.endsWith('.srt') ||
+                  n.endsWith('.vtt') ||
+                  n.endsWith('.ass') ||
+                  n.endsWith('.ssa')) &&
               n.startsWith(base.toLowerCase())) {
             found.add(e.path);
           }
@@ -136,13 +139,114 @@ class SubtitleSettings extends ChangeNotifier {
   }
 
   static Future<ClosedCaptionFile> parse(String path) async {
-    final text = utf8.decode(
-      await File(path).readAsBytes(),
-      allowMalformed: true,
+    final bytes = await File(path).readAsBytes();
+    String text;
+    try {
+      text = utf8.decode(bytes, allowMalformed: false);
+    } on FormatException {
+      text = latin1.decode(bytes, allowInvalid: true);
+    }
+    // Strip UTF-8 BOM and normalise line endings so parsers never drop cue 1.
+    if (text.startsWith('\uFEFF')) text = text.substring(1);
+    text = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.ass') || lower.endsWith('.ssa')) {
+      return _parseAssSubtitles(text);
+    }
+    if (lower.endsWith('.vtt')) {
+      final vtt = WebVTTCaptionFile(text);
+      if (vtt.captions.isNotEmpty) return vtt;
+    }
+    final srt = SubRipCaptionFile(text);
+    if (srt.captions.isNotEmpty) return srt;
+    return _parseForgivingSrt(text);
+  }
+
+  static ClosedCaptionFile _parseAssSubtitles(String text) {
+    final captions = <Caption>[];
+    var idx = 1;
+    for (final rawLine in text.split('\n')) {
+      final line = rawLine.trim();
+      if (!line.startsWith('Dialogue:')) continue;
+      // Format: Dialogue: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+      final body = line.substring('Dialogue:'.length).trim();
+      final parts = <String>[];
+      var start = 0;
+      for (var i = 0; i < 9; i++) {
+        final comma = body.indexOf(',', start);
+        if (comma < 0) break;
+        parts.add(body.substring(start, comma).trim());
+        start = comma + 1;
+      }
+      if (parts.length < 9) continue;
+      final cueStart = _parseAssTime(parts[1]);
+      final cueEnd = _parseAssTime(parts[2]);
+      if (cueStart == null || cueEnd == null || cueEnd <= cueStart) continue;
+      final cueText = body
+          .substring(start)
+          .replaceAll(RegExp(r'\{[^}]*\}'), '')
+          .replaceAll(r'\N', '\n')
+          .replaceAll(r'\n', '\n')
+          .replaceAll(r'\h', ' ')
+          .trim();
+      if (cueText.isEmpty) continue;
+      captions.add(
+        Caption(number: idx++, start: cueStart, end: cueEnd, text: cueText),
+      );
+    }
+    captions.sort((a, b) => a.start.compareTo(b.start));
+    return _SolariumCaptionFile(captions);
+  }
+
+  static Duration? _parseAssTime(String raw) {
+    final m = RegExp(r'^(\d+):(\d{2}):(\d{2})[.,](\d{1,3})$').firstMatch(raw);
+    if (m == null) return null;
+    final h = int.parse(m.group(1)!);
+    final min = int.parse(m.group(2)!);
+    final sec = int.parse(m.group(3)!);
+    final fracRaw = m.group(4)!;
+    final ms = fracRaw.length == 2
+        ? int.parse(fracRaw) * 10
+        : fracRaw.length == 1
+        ? int.parse(fracRaw) * 100
+        : int.parse(fracRaw);
+    return Duration(hours: h, minutes: min, seconds: sec, milliseconds: ms);
+  }
+
+  static ClosedCaptionFile _parseForgivingSrt(String text) {
+    final captions = <Caption>[];
+    final timeLineRe = RegExp(
+      r'(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[.,]\d{1,3})',
     );
-    return path.toLowerCase().endsWith('.vtt')
-        ? WebVTTCaptionFile(text)
-        : SubRipCaptionFile(text);
+    final lines = text.split('\n');
+    var i = 0;
+    var idx = 1;
+    while (i < lines.length) {
+      final m = timeLineRe.firstMatch(lines[i].trim());
+      if (m == null) {
+        i++;
+        continue;
+      }
+      final start = _parseAssTime(m.group(1)!);
+      final end = _parseAssTime(m.group(2)!);
+      i++;
+      final buf = <String>[];
+      while (i < lines.length && lines[i].trim().isNotEmpty) {
+        buf.add(lines[i].trim().replaceAll(RegExp(r'<[^>]*>'), ''));
+        i++;
+      }
+      if (start != null && end != null && end > start && buf.isNotEmpty) {
+        captions.add(
+          Caption(
+            number: idx++,
+            start: start,
+            end: end,
+            text: buf.join('\n'),
+          ),
+        );
+      }
+    }
+    return _SolariumCaptionFile(captions);
   }
 
   TextStyle captionStyle() => TextStyle(
@@ -251,7 +355,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
       ctrl: widget.ctrl,
       palette: widget.palette,
       title: 'Choose subtitle file',
-      extensions: const ['.srt', '.vtt'],
+      extensions: const ['.srt', '.vtt', '.ass', '.ssa'],
       startCandidates: const [
         '/storage/emulated/0/Subtitles',
         '/storage/emulated/0/Download/Subtitles',
@@ -422,4 +526,12 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
       ),
     );
   }
+}
+
+class _SolariumCaptionFile extends ClosedCaptionFile {
+  _SolariumCaptionFile(this._captions);
+  final List<Caption> _captions;
+
+  @override
+  List<Caption> get captions => _captions;
 }

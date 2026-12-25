@@ -40,17 +40,97 @@ class AppearanceScreen extends StatefulWidget {
 
 class _AppearanceScreenState extends State<AppearanceScreen> {
   static const List<_ColorschemeSwatch> _presetSwatches = <_ColorschemeSwatch>[
+    _ColorschemeSwatch(name: 'White', seed: Color(0xFFFFFFFF)),
     _ColorschemeSwatch(name: 'Lavender', seed: Color(0xFF9C8CFF)),
+    _ColorschemeSwatch(name: 'Sky', seed: Color(0xFF60A5FA)),
     _ColorschemeSwatch(name: 'Mist Blue', seed: Color(0xFF7FB3FF)),
     _ColorschemeSwatch(name: 'Sage', seed: Color(0xFF7BC8A4)),
-    _ColorschemeSwatch(name: 'Warm Sand', seed: Color(0xFFE6BE8A)),
-    _ColorschemeSwatch(name: 'Rose', seed: Color(0xFFF08CAE)),
-    _ColorschemeSwatch(name: 'Sky', seed: Color(0xFF60A5FA)),
     _ColorschemeSwatch(name: 'Mint', seed: Color(0xFF34D399)),
+    _ColorschemeSwatch(name: 'Warm Sand', seed: Color(0xFFE6BE8A)),
     _ColorschemeSwatch(name: 'Amber', seed: Color(0xFFFBBF24)),
     _ColorschemeSwatch(name: 'Coral', seed: Color(0xFFF87171)),
-    _ColorschemeSwatch(name: 'White', seed: Color(0xFFFFFFFF)),
+    _ColorschemeSwatch(name: 'Rose', seed: Color(0xFFF08CAE)),
   ];
+
+  Future<void> _confirmDeleteCustomColor(
+    GalleryController ctrl,
+    SolariumPalette palette,
+    int argb,
+  ) async {
+    HapticFeedback.mediumImpact();
+    final color = Color(argb);
+    final hex =
+        '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: palette.card,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            Container(
+              width: 24,
+              height: 24,
+              decoration: BoxDecoration(
+                color: color,
+                shape: BoxShape.circle,
+                border: Border.all(color: palette.border, width: 0.8),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Delete custom colour?',
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Remove $hex from your saved custom swatches?',
+          style: TextStyle(
+            color: palette.textSecondary,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: Text(
+              'Cancel',
+              style: TextStyle(
+                color: palette.textSecondary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: palette.error,
+              foregroundColor: palette.error.computeLuminance() > 0.55
+                  ? const Color(0xFF111114)
+                  : Colors.white,
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      HapticFeedback.selectionClick();
+      ctrl.deleteCustomSpectrumColor(argb);
+    }
+  }
 
   Future<void> _openCustomSpectrumPicker(
     GalleryController ctrl,
@@ -144,25 +224,7 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
               ),
               const SizedBox(height: 16),
 
-              // 3. Contrast (Normal, Medium, High)
-              _SectionTitle(label: 'Contrast', palette: palette),
-              const SizedBox(height: 8),
-              _SegmentedCard<AppContrastOption>(
-                palette: palette,
-                value: settings.contrastOption,
-                options: const [
-                  (AppContrastOption.normal, 'Normal', null),
-                  (AppContrastOption.medium, 'Medium', null),
-                  (AppContrastOption.high, 'High', null),
-                ],
-                onChanged: (next) {
-                  HapticFeedback.selectionClick();
-                  ctrl.setContrastOption(next);
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // 3b. Colour fidelity (Exact / Vivid vs Muted / Tonal)
+              // 3. Colour fidelity (Exact / Vivid vs Muted / Tonal)
               _SectionTitle(label: 'Colour fidelity', palette: palette),
               const SizedBox(height: 8),
               _SegmentedCard<AppColorFidelity>(
@@ -246,6 +308,11 @@ class _AppearanceScreenState extends State<AppearanceScreen> {
                                   HapticFeedback.selectionClick();
                                   ctrl.setCustomSpectrumColor(Color(argb));
                                 },
+                                onLongPress: () => _confirmDeleteCustomColor(
+                                  ctrl,
+                                  palette,
+                                  argb,
+                                ),
                               ),
                           ],
                         ],
@@ -969,6 +1036,7 @@ class _SwatchDot extends StatelessWidget {
     required this.selected,
     required this.palette,
     required this.onTap,
+    this.onLongPress,
   });
 
   final Color color;
@@ -976,6 +1044,7 @@ class _SwatchDot extends StatelessWidget {
   final bool selected;
   final SolariumPalette palette;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -983,6 +1052,7 @@ class _SwatchDot extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 5),
       child: GestureDetector(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Column(
           children: [
             Container(

@@ -76,6 +76,7 @@ class MainActivity : FlutterFragmentActivity() {
     private val activeThumbSignals = ConcurrentHashMap<String, CancellationSignal>()
     private val resolvedAssetPathCache = ConcurrentHashMap<String, String>()
     private val frameExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val smartEnhanceEffects = ConcurrentHashMap<Long, SmartEnhanceGlEffect>()
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -472,10 +473,50 @@ class MainActivity : FlutterFragmentActivity() {
                     "extractVideoFrame" -> {
                         val path = call.argument<String>("path")
                         val timeUs = call.argument<Number>("timeUs")?.toLong() ?: 0L
+                        val maxWidth = call.argument<Number>("maxWidth")?.toInt() ?: 320
+                        val maxHeight = call.argument<Number>("maxHeight")?.toInt() ?: 320
+                        val exact = call.argument<Boolean>("exact") ?: true
                         frameExecutor.execute {
-                            val bytes = extractVideoFrame(path, timeUs)
+                            val bytes = extractVideoFrame(path, timeUs, maxWidth, maxHeight, exact)
                             runOnUiThread { result.success(bytes) }
                         }
+                    }
+                    "releaseVideoFrameRetriever" -> {
+                        frameExecutor.execute {
+                            releasePreviewRetriever()
+                            runOnUiThread { result.success(true) }
+                        }
+                    }
+                    "attachVideoSmartEnhance" -> {
+                        val playerId = call.argument<Number>("playerId")?.toLong()
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        if (playerId == null) {
+                            result.success(false)
+                        } else {
+                            val ok = attachVideoSmartEnhance(flutterEngine, playerId, enabled)
+                            result.success(ok)
+                        }
+                    }
+                    "setVideoSmartEnhance" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        val playerId = call.argument<Number>("playerId")?.toLong()
+                        if (playerId != null) {
+                            smartEnhanceEffects[playerId]?.enabled = enabled
+                        } else {
+                            smartEnhanceEffects.values.forEach { it.enabled = enabled }
+                        }
+                        android.util.Log.i(
+                            "SmartEnhance",
+                            "setVideoSmartEnhance enabled=$enabled playerId=$playerId activeCount=${smartEnhanceEffects.size}"
+                        )
+                        result.success(true)
+                    }
+                    "detachVideoSmartEnhance" -> {
+                        val playerId = call.argument<Number>("playerId")?.toLong()
+                        if (playerId != null) {
+                            smartEnhanceEffects.remove(playerId)
+                        }
+                        result.success(true)
                     }
                     "extractVideoMetadata" -> {
                         val path = call.argument<String>("path")
@@ -625,34 +666,134 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun extractVideoFrame(path: String?, timeUs: Long): ByteArray? {
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun attachVideoSmartEnhance(
+        flutterEngine: FlutterEngine,
+        playerId: Long,
+        enabled: Boolean
+    ): Boolean {
+        // NOTE: Calling exoPlayer.stop()/setVideoEffects()/prepare() after
+        // video_player_android has already bound SurfaceProducer causes
+        // "ConsumerBase is abandoned" and blank video frames.
+        // Return false so Flutter's zero-blink ColorFiltered pipeline handles
+        // Smart Enhance cleanly without disturbing the decoded surface or audio.
+        android.util.Log.i("SmartEnhance", "Native Media3 VideoEffects bypassed for playerId=$playerId (using zero-blink Flutter filter)")
+        return false
+    }
+
+    private fun findFieldValueByType(target: Any, expectedType: Class<*>): Any? {
+        var cls: Class<*>? = target.javaClass
+        while (cls != null && cls != Any::class.java) {
+            for (field in cls.declaredFields) {
+                if (expectedType.isAssignableFrom(field.type)) {
+                    field.isAccessible = true
+                    val value = field.get(target)
+                    if (value != null) return value
+                }
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private var previewRetriever: MediaMetadataRetriever? = null
+    private var previewRetrieverPath: String? = null
+    private val previewRetrieverLock = Any()
+
+    private fun releasePreviewRetriever() {
+        synchronized(previewRetrieverLock) {
+            try {
+                previewRetriever?.release()
+            } catch (_: Exception) {
+            }
+            previewRetriever = null
+            previewRetrieverPath = null
+        }
+    }
+
+    private fun extractVideoFrame(
+        path: String?,
+        timeUs: Long,
+        maxWidth: Int = 320,
+        maxHeight: Int = 320,
+        exact: Boolean = true,
+    ): ByteArray? {
         if (path.isNullOrBlank()) return null
-        val retriever = MediaMetadataRetriever()
-        return try {
-            retriever.setDataSource(path)
-            val source = retriever.getFrameAtTime(
-                timeUs.coerceAtLeast(0L),
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-            ) ?: return null
-            val maxWidth = 160
-            val maxHeight = 160
-            val scale = minOf(
-                maxWidth.toFloat() / source.width,
-                maxHeight.toFloat() / source.height,
-                1f
-            )
-            val targetWidth = (source.width * scale).roundToInt().coerceAtLeast(1)
-            val targetHeight = (source.height * scale).roundToInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
-            val output = ByteArrayOutputStream()
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 78, output)
-            if (bitmap !== source) bitmap.recycle()
-            source.recycle()
-            output.toByteArray()
-        } catch (_: Exception) {
-            null
-        } finally {
-            retriever.release()
+        val clampedTimeUs = timeUs.coerceAtLeast(0L)
+        val safeMaxW = maxWidth.coerceIn(96, 480)
+        val safeMaxH = maxHeight.coerceIn(96, 480)
+        val option = if (exact) {
+            MediaMetadataRetriever.OPTION_CLOSEST
+        } else {
+            MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+        }
+        synchronized(previewRetrieverLock) {
+            return try {
+                var retriever = previewRetriever
+                if (retriever == null || previewRetrieverPath != path) {
+                    try {
+                        retriever?.release()
+                    } catch (_: Exception) {
+                    }
+                    retriever = MediaMetadataRetriever()
+                    retriever.setDataSource(path)
+                    previewRetriever = retriever
+                    previewRetrieverPath = path
+                }
+                val rawW = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH,
+                )?.toIntOrNull() ?: 0
+                val rawH = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT,
+                )?.toIntOrNull() ?: 0
+                val rotation = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION,
+                )?.toIntOrNull() ?: 0
+                val dispW = if (rotation == 90 || rotation == 270) rawH else rawW
+                val dispH = if (rotation == 90 || rotation == 270) rawW else rawH
+
+                var bitmap: Bitmap? = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && dispW > 0 && dispH > 0) {
+                    val scale = minOf(
+                        safeMaxW.toFloat() / dispW,
+                        safeMaxH.toFloat() / dispH,
+                        1f,
+                    )
+                    val targetW = (dispW * scale).roundToInt().coerceAtLeast(1)
+                    val targetH = (dispH * scale).roundToInt().coerceAtLeast(1)
+                    bitmap = retriever.getScaledFrameAtTime(clampedTimeUs, option, targetW, targetH)
+                        ?: retriever.getScaledFrameAtTime(
+                            clampedTimeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            targetW,
+                            targetH,
+                        )
+                }
+                if (bitmap == null) {
+                    val source = retriever.getFrameAtTime(clampedTimeUs, option)
+                        ?: retriever.getFrameAtTime(
+                            clampedTimeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        )
+                        ?: return null
+                    val scale = minOf(
+                        safeMaxW.toFloat() / source.width,
+                        safeMaxH.toFloat() / source.height,
+                        1f,
+                    )
+                    val targetW = (source.width * scale).roundToInt().coerceAtLeast(1)
+                    val targetH = (source.height * scale).roundToInt().coerceAtLeast(1)
+                    bitmap = Bitmap.createScaledBitmap(source, targetW, targetH, true)
+                    if (bitmap !== source) source.recycle()
+                }
+                val output = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)
+                bitmap.recycle()
+                output.toByteArray()
+            } catch (_: Exception) {
+                releasePreviewRetriever()
+                null
+            }
         }
     }
 

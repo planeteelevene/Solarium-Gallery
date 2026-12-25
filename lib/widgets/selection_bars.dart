@@ -286,6 +286,7 @@ class AlbumSelectionActionBar extends StatelessWidget {
     required this.onRename,
     required this.onDelete,
     this.onRenameBatch,
+    this.onCompare,
   });
 
   final SolariumPalette palette;
@@ -298,6 +299,7 @@ class AlbumSelectionActionBar extends StatelessWidget {
   final VoidCallback onRename;
   final VoidCallback onDelete;
   final VoidCallback? onRenameBatch;
+  final VoidCallback? onCompare;
 
   @override
   Widget build(BuildContext context) {
@@ -347,6 +349,14 @@ class AlbumSelectionActionBar extends StatelessWidget {
             label: 'Rename',
             color: palette.textPrimary,
             onTap: canRename ? onRename : onRenameBatch,
+          ),
+        if (onCompare != null)
+          _BarActionItem(
+            backgroundColor: barColor,
+            icon: Icons.compare_rounded,
+            label: 'Compare',
+            color: palette.textPrimary,
+            onTap: onCompare,
           ),
         if (canRename)
           _BarActionItem(

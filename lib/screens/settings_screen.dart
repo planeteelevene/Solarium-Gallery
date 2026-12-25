@@ -527,6 +527,16 @@ class _SettingsScreenState extends State<SettingsScreen>
                         value: settings.startVideosMuted,
                         onChanged: ctrl.setStartVideosMuted,
                       ),
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.auto_fix_high_rounded,
+                        title: 'Smart Enhance',
+                        subtitle: settings.videoSmartEnhance
+                            ? 'On · richer contrast, clarity & natural saturation'
+                            : 'Off · original unmodified video playback',
+                        value: settings.videoSmartEnhance,
+                        onChanged: ctrl.setVideoSmartEnhance,
+                      ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                           child: Column(

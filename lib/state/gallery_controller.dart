@@ -282,6 +282,8 @@ class GalleryController extends ChangeNotifier {
   List<MediaItem> _activeVideoItems = const <MediaItem>[];
   String _activeVideoAlbumTitle = 'Solarium Gallery';
   int _activeVideoIndex = 0;
+  int _activeVideoGeneration = 0;
+  bool _isSwitchingVideo = false;
   bool _isBackgroundPlayEnabled = false;
   Timer? _mediaSessionSyncTimer;
   VoidCallback? _activeViewerOpener;
@@ -292,6 +294,12 @@ class GalleryController extends ChangeNotifier {
   List<MediaItem> get activeVideoItems =>
       List<MediaItem>.unmodifiable(_activeVideoItems);
   int get activeVideoIndex => _activeVideoIndex;
+  bool get isSwitchingVideo => _isSwitchingVideo;
+  bool get hasPreviousActiveVideo =>
+      _activeVideoItems.length > 1 && _activeVideoIndex > 0;
+  bool get hasNextActiveVideo =>
+      _activeVideoItems.length > 1 &&
+      _activeVideoIndex < _activeVideoItems.length - 1;
   String get activeVideoAlbumTitle => _activeVideoAlbumTitle;
   MediaItem? get activeVideoItem =>
       _activeVideoItems.isEmpty ? null : _activeVideoItems[_activeVideoIndex];
@@ -336,36 +344,116 @@ class GalleryController extends ChangeNotifier {
       0,
       playable.length - 1,
     );
-    final assetFile = await playable[safeIndex].assetEntity!.file;
-    if (assetFile == null) return null;
+    final generation = ++_activeVideoGeneration;
+    // Update active queue metadata immediately so the mini bar stays visible
+    // showing the target video while the old surface detaches cleanly.
+    _activeVideoItems = playable;
+    _activeVideoAlbumTitle = albumTitle;
+    _activeVideoIndex = safeIndex;
+    _isSwitchingVideo = true;
+
+    // Detach, pause, and dispose the previous controller BEFORE initializing
+    // the new decoder so limited hardware MediaCodec instances never deadlock
+    // or leave stale/grey frames stuck on screen.
     final old = _activeVideoController;
+    _activeVideoController = null;
+    notifyListeners();
+    if (old != null) {
+      try {
+        await old.pause();
+      } catch (_) {}
+      try {
+        await old.dispose();
+      } catch (_) {}
+    }
+
+    if (generation != _activeVideoGeneration) return null;
+    final assetFile = await playable[safeIndex].assetEntity!.file;
+    if (assetFile == null || generation != _activeVideoGeneration) {
+      if (generation == _activeVideoGeneration) {
+        _isSwitchingVideo = false;
+        notifyListeners();
+      }
+      return null;
+    }
+
     final lowerPath = assetFile.path.toLowerCase();
     // VP9/WebM software decoders hand the texture path padded buffers, which
     // shows up as a green strip; a native surface view renders them correctly.
-    final useSurfaceView =
+    final preferPlatformView =
         lowerPath.endsWith('.webm') || lowerPath.endsWith('.mkv');
-    final player = VideoPlayerController.file(
-      assetFile,
-      viewType: useSurfaceView
-          ? VideoViewType.platformView
-          : VideoViewType.textureView,
-      videoPlayerOptions: VideoPlayerOptions(
-        allowBackgroundPlayback: true,
-        mixWithOthers: false,
-      ),
+
+    VideoPlayerController? player;
+    Future<VideoPlayerController?> createAndInit(VideoViewType viewType) async {
+      final ctrl = VideoPlayerController.file(
+        assetFile,
+        viewType: viewType,
+        videoPlayerOptions: VideoPlayerOptions(
+          allowBackgroundPlayback: true,
+          mixWithOthers: false,
+        ),
+      );
+      try {
+        await ctrl.initialize();
+        return ctrl;
+      } catch (_) {
+        try {
+          await ctrl.dispose();
+        } catch (_) {}
+        return null;
+      }
+    }
+
+    player = await createAndInit(
+      preferPlatformView ? VideoViewType.platformView : VideoViewType.textureView,
     );
+    // Fallback to native platformView if hardware textureView initialization
+    // glitches during rapid switching.
+    if (player == null &&
+        !preferPlatformView &&
+        generation == _activeVideoGeneration) {
+      player = await createAndInit(VideoViewType.platformView);
+    }
+
+    if (player == null) {
+      if (generation == _activeVideoGeneration) {
+        _isSwitchingVideo = false;
+        notifyListeners();
+      }
+      return null;
+    }
+    if (generation != _activeVideoGeneration) {
+      try {
+        await player.dispose();
+      } catch (_) {}
+      return null;
+    }
+    final activePlayer = player;
+    final attachedSmartEnhance = await _attachNativeSmartEnhance(
+      activePlayer.playerId,
+      _settings.videoSmartEnhance,
+    );
+    if (attachedSmartEnhance) {
+      _nativeSmartEnhancePlayerId = activePlayer.playerId;
+    }
+
     try {
-      await player.initialize();
       var loopRestartInFlight = false;
       var lastObservedPos = Duration.zero;
       var stallTicks = 0;
       Future<void> checkLoopBoundary() async {
-        final value = player.value;
-        if (!value.isInitialized || !value.isLooping || loopRestartInFlight)
+        final value = activePlayer.value;
+        if (!value.isInitialized || !value.isLooping || loopRestartInFlight) {
           return;
+        }
         final duration = value.duration;
         if (duration <= Duration.zero) return;
-        final pos = await player.position ?? value.position;
+        // Avoid hammering Pigeon/AudioTrack IPC 4x/sec in the middle of movies.
+        final remaining = duration - value.position;
+        if (!value.isCompleted && remaining > const Duration(seconds: 3)) {
+          return;
+        }
+        final pos = await activePlayer.position ?? value.position;
         final nearEnd =
             value.isCompleted ||
             pos >= duration - const Duration(milliseconds: 350);
@@ -385,8 +473,8 @@ class GalleryController extends ChangeNotifier {
           loopRestartInFlight = true;
           stallTicks = 0;
           try {
-            await player.seekTo(Duration.zero);
-            if (player.value.isLooping) await player.play();
+            await activePlayer.seekTo(Duration.zero);
+            if (activePlayer.value.isLooping) await activePlayer.play();
           } finally {
             loopRestartInFlight = false;
           }
@@ -396,51 +484,72 @@ class GalleryController extends ChangeNotifier {
       final loopWatchdog = Timer.periodic(const Duration(milliseconds: 250), (
         _,
       ) {
-        if (_activeVideoController != player) return;
+        if (_activeVideoController != activePlayer) return;
         unawaited(checkLoopBoundary());
       });
-      player.addListener(() {
-        if (_activeVideoController != player) {
+      activePlayer.addListener(() {
+        if (_activeVideoController != activePlayer) {
           loopWatchdog.cancel();
           return;
         }
-        if (!player.value.isLooping && player.value.isCompleted) {
+        if (!activePlayer.value.isLooping && activePlayer.value.isCompleted) {
           unawaited(_syncMediaSession());
         }
         unawaited(checkLoopBoundary());
       });
-      await player.seekTo(Duration.zero);
-      await player.setLooping(true);
-      await player.play();
+      await activePlayer.seekTo(Duration.zero);
+      await activePlayer.setLooping(true);
+      await activePlayer.play();
     } catch (_) {
-      await player.dispose();
+      await activePlayer.dispose();
+      if (generation == _activeVideoGeneration) {
+        _isSwitchingVideo = false;
+        notifyListeners();
+      }
       return null;
     }
-    _activeVideoController = player;
-    _activeVideoItems = playable;
-    _activeVideoAlbumTitle = albumTitle;
-    _activeVideoIndex = safeIndex;
-    await old?.dispose();
+
+    if (generation != _activeVideoGeneration) {
+      await activePlayer.dispose();
+      return null;
+    }
+    _activeVideoController = activePlayer;
+    _isSwitchingVideo = false;
     _startMediaSessionSync();
     await _syncMediaSession();
     notifyListeners();
-    return player;
+    return activePlayer;
   }
 
   Future<void> stopActiveVideoPlayback() async {
+    _activeVideoGeneration++;
+    _isSwitchingVideo = false;
     _mediaSessionSyncTimer?.cancel();
     _mediaSessionSyncTimer = null;
     final player = _activeVideoController;
+    final detachedPlayerId = player?.playerId;
     _activeVideoController = null;
+    if (_nativeSmartEnhancePlayerId == detachedPlayerId) {
+      _nativeSmartEnhancePlayerId = null;
+    }
     _activeVideoItems = const <MediaItem>[];
     _activeVideoIndex = 0;
     _cachedMediaSessionArtworkId = null;
     _cachedMediaSessionArtwork = null;
+    notifyListeners();
+    if (detachedPlayerId != null) {
+      unawaited(
+        const MethodChannel('solarium/device_storage')
+            .invokeMethod<bool>('detachVideoSmartEnhance', {
+              'playerId': detachedPlayerId,
+            })
+            .catchError((_) => false),
+      );
+    }
     await player?.pause();
     await player?.dispose();
     await const MethodChannel('solarium/device_storage')
         .invokeMethod<void>('setBackgroundPlayback', {'enabled': false});
-    notifyListeners();
   }
 
   Future<void> setBackgroundPlayEnabled(bool enabled) async {
@@ -4957,6 +5066,37 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void deleteCustomSpectrumColor(int argb) {
+    final updatedSaved = _settings.savedCustomPalettes
+        .where((c) => c != argb)
+        .toList();
+    final wasActive = _settings.customSpectrumColor?.toARGB32() == argb;
+    if (wasActive) {
+      const fallback = Color(0xFFFFFFFF);
+      _settings = _settings.copyWith(
+        paletteSource: AppPaletteSource.preset,
+        materialYouDynamic: false,
+        accentColor: fallback,
+        clearCustomSpectrumColor: true,
+        savedCustomPalettes: updatedSaved,
+      );
+      _preferences?.setString(
+        'settings.paletteSource',
+        AppPaletteSource.preset.name,
+      );
+      _preferences?.setBool('settings.materialYouDynamic', false);
+      _preferences?.setInt('settings.accentColor', fallback.toARGB32());
+      _preferences?.remove('settings.customSpectrumColor');
+    } else {
+      _settings = _settings.copyWith(savedCustomPalettes: updatedSaved);
+    }
+    _preferences?.setStringList(
+      'settings.savedCustomPalettes',
+      updatedSaved.map((c) => c.toString()).toList(),
+    );
+    notifyListeners();
+  }
+
   void setColorFidelity(AppColorFidelity fidelity) {
     _settings = _settings.copyWith(colorFidelity: fidelity);
     _preferences?.setString('settings.colorFidelity', fidelity.name);
@@ -5491,6 +5631,44 @@ class GalleryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  int? _nativeSmartEnhancePlayerId;
+
+  bool get isNativeSmartEnhanceActive =>
+      _nativeSmartEnhancePlayerId != null &&
+      _nativeSmartEnhancePlayerId == _activeVideoController?.playerId;
+
+  Future<bool> _attachNativeSmartEnhance(int playerId, bool enabled) async {
+    try {
+      final result = await const MethodChannel('solarium/device_storage')
+          .invokeMethod<bool>('attachVideoSmartEnhance', {
+            'playerId': playerId,
+            'enabled': enabled,
+          });
+      return result == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _setNativeSmartEnhance(bool enabled) async {
+    try {
+      await const MethodChannel('solarium/device_storage')
+          .invokeMethod<bool>('setVideoSmartEnhance', {
+            'enabled': enabled,
+            if (_nativeSmartEnhancePlayerId != null)
+              'playerId': _nativeSmartEnhancePlayerId,
+          });
+    } catch (_) {}
+  }
+
+  void setVideoSmartEnhance(bool enabled) {
+    if (_settings.videoSmartEnhance == enabled) return;
+    _settings = _settings.copyWith(videoSmartEnhance: enabled);
+    _preferences?.setBool('settings.videoSmartEnhance', enabled);
+    unawaited(_setNativeSmartEnhance(enabled));
+    notifyListeners();
+  }
+
   void setVideoSkipSeconds(int seconds) {
     final clamped = seconds.clamp(1, 10);
     if (_settings.videoSkipSeconds == clamped) return;
@@ -5881,6 +6059,7 @@ class GalleryController extends ChangeNotifier {
         vaultUseBiometric: map['vaultUseBiometric'] as bool?,
         deleteInstantly: map['deleteInstantly'] as bool?,
         startVideosMuted: map['startVideosMuted'] as bool?,
+        videoSmartEnhance: map['videoSmartEnhance'] as bool?,
         albumMosaicMode: map['albumMosaicMode'] as bool?,
         videoSkipSeconds: (map['videoSkipSeconds'] as num?)?.toInt().clamp(
           1,
@@ -6058,6 +6237,7 @@ class GalleryController extends ChangeNotifier {
       'vaultUseBiometric': _settings.vaultUseBiometric,
       'deleteInstantly': _settings.deleteInstantly,
       'startVideosMuted': _settings.startVideosMuted,
+      'videoSmartEnhance': _settings.videoSmartEnhance,
       'albumMosaicMode': _settings.albumMosaicMode,
       'videoSkipSeconds': _settings.videoSkipSeconds,
       'slideshowIntervalSeconds': _settings.slideshowIntervalSeconds,
@@ -6417,6 +6597,7 @@ class GalleryController extends ChangeNotifier {
         1,
         10,
       ),
+      videoSmartEnhance: prefs.getBool('settings.videoSmartEnhance') ?? true,
       albumMosaicMode: prefs.getBool('settings.albumMosaicMode') ?? false,
       navigationOrder: navigationOrder,
     );

@@ -23,6 +23,7 @@ import '../widgets/more_options_sheet.dart';
 import '../widgets/sample_artwork.dart';
 import '../widgets/selection_bars.dart';
 import '../widgets/slideshow_setup_sheet.dart';
+import 'compare_photos_screen.dart';
 import 'media_viewer_screen.dart';
 import 'video_player_screen.dart';
 
@@ -140,14 +141,12 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
   void _noteMonthBadge(String badge) {
     final previous = _lastMonthBadge;
     _lastMonthBadge = badge;
-    if (previous == null || previous == badge) return;
+    if (!_scrubberHeld) return;
+    if (previous == badge && _monthPillVisible.value) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || !_scrubberHeld) return;
       _monthPillVisible.value = true;
       _monthPillTimer?.cancel();
-      _monthPillTimer = Timer(const Duration(milliseconds: 1100), () {
-        if (mounted) _monthPillVisible.value = false;
-      });
     });
   }
   bool _scrubberHeld = false;
@@ -155,9 +154,15 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
   void _pingScrubber() {
     if (!_scrubberVisible.value) _scrubberVisible.value = true;
     _scrubberHideTimer?.cancel();
-    if (_scrubberHeld) return;
-    _scrubberHideTimer = Timer(const Duration(milliseconds: 1200), () {
+    if (_scrubberHeld) {
+      _monthPillTimer?.cancel();
+      if (!_monthPillVisible.value) _monthPillVisible.value = true;
+      return;
+    }
+    _scrubberHideTimer = Timer(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
       _scrubberVisible.value = false;
+      _monthPillVisible.value = false;
     });
   }
 
@@ -2670,7 +2675,9 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  ExcludeSemantics(
+                                  Transform.translate(
+                                    offset: const Offset(4, 0),
+                                    child: ExcludeSemantics(
                                     child: SelectionContainer.disabled(
                                       child: Builder(
                                         builder: (context) {
@@ -2724,13 +2731,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 6),
+                                  ),
+                                  const SizedBox(width: 2),
                                   IgnorePointer(
                                     ignoring: !visible,
                                     child: GestureDetector(
                                       behavior: HitTestBehavior.opaque,
-                                      // Thumb-only hit target: never jump on rail taps,
-                                      // only begin scrubbing when dragging directly on thumb.
+                                      // Restrict fast-scroll drag capture strictly
+                                      // to the narrow thumb bounds itself.
+                                      onVerticalDragDown: (_) {
+                                        _scrubberHeld = true;
+                                        _pingScrubber();
+                                      },
                                       onVerticalDragStart: (_) {
                                         _scrubberHeld = true;
                                         _pingScrubber();
@@ -2748,7 +2760,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                         _pingScrubber();
                                       },
                                       child: SizedBox(
-                                        width: 26,
+                                        width: 14,
                                         height: _scrollGrabberHeight,
                                         child: Align(
                                           alignment: Alignment.centerRight,
@@ -2837,6 +2849,30 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                             AlbumSelectionActionBar(
                               palette: palette,
                               canRename: _selectedIds.length == 1,
+                              onCompare: () {
+                                if (_selectedIds.length != 2) return null;
+                                final two = items
+                                    .where((m) => _selectedIds.contains(m.id))
+                                    .toList();
+                                if (two.length != 2 ||
+                                    two.any((m) => m.isVideo)) {
+                                  return null;
+                                }
+                                return () {
+                                  final first = two[0];
+                                  final second = two[1];
+                                  _exitSelectionMode();
+                                  Navigator.of(this.context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => ComparePhotosScreen(
+                                        controller: ctrl,
+                                        before: first,
+                                        after: second,
+                                      ),
+                                    ),
+                                  );
+                                };
+                              }(),
                               onMove: () async {
                                 if (_selectedIds.isEmpty) return;
                                 final target = await showTargetAlbumPickerSheet(

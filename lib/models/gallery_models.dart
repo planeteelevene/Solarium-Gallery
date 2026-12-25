@@ -692,6 +692,7 @@ class AppSettings {
     this.gestureZoneWidth = 0.25,
     this.gestureZoneHeight = 0.90,
     this.startVideosMuted = false,
+    this.videoSmartEnhance = true,
     this.videoSkipSeconds = 10,
     this.albumMosaicMode = false,
     this.slideshowIntervalSeconds = 2,
@@ -756,6 +757,7 @@ class AppSettings {
   final double gestureZoneWidth;
   final double gestureZoneHeight;
   final bool startVideosMuted;
+  final bool videoSmartEnhance;
   final int videoSkipSeconds;
   final bool albumMosaicMode;
   final int slideshowIntervalSeconds;
@@ -813,6 +815,7 @@ class AppSettings {
     double? gestureZoneWidth,
     double? gestureZoneHeight,
     bool? startVideosMuted,
+    bool? videoSmartEnhance,
     int? videoSkipSeconds,
     bool? albumMosaicMode,
     int? slideshowIntervalSeconds,
@@ -884,6 +887,7 @@ class AppSettings {
       gestureZoneWidth: gestureZoneWidth ?? this.gestureZoneWidth,
       gestureZoneHeight: gestureZoneHeight ?? this.gestureZoneHeight,
       startVideosMuted: startVideosMuted ?? this.startVideosMuted,
+      videoSmartEnhance: videoSmartEnhance ?? this.videoSmartEnhance,
       videoSkipSeconds: videoSkipSeconds ?? this.videoSkipSeconds,
       albumMosaicMode: albumMosaicMode ?? this.albumMosaicMode,
       slideshowIntervalSeconds:

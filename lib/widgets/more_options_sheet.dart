@@ -585,7 +585,7 @@ Future<void> showMoreOptionsSheet({
             title: SolariumStrings.tx('More options'),
             children: [
               _MoreOptionRow(
-                palette: palette,
+                palette: livePalette,
                 icon: Icons.grid_view_outlined,
                 title: 'Customise Navigation Bar',
                 trailingDot: controller.showNavigationHint,
@@ -594,45 +594,48 @@ Future<void> showMoreOptionsSheet({
                   showCustomiseNavBarSheet(
                     context: sheetCtx,
                     controller: controller,
-                    palette: palette,
+                    palette: livePalette,
                   );
                 },
               ),
-              _RowDivider(palette: palette),
+              _RowDivider(palette: livePalette),
               _MoreOptionRow(
-                palette: palette,
+                palette: livePalette,
                 icon: Icons.pie_chart_outline_rounded,
                 title: 'Storage & Gallery Insights',
                 onTap: () {
-                  Navigator.pop(sheetCtx);
                   if (onOpenStorageInsights != null) {
+                    // Keep More options on the back stack so back/swipe-back
+                    // returns directly to the tray (matching Customise Nav Bar).
                     onOpenStorageInsights();
                   } else {
+                    Navigator.pop(sheetCtx);
                     onOpenSettings();
                   }
                 },
               ),
-              _RowDivider(palette: palette),
+              _RowDivider(palette: livePalette),
               _MoreOptionRow(
-                palette: palette,
+                palette: livePalette,
                 icon: Icons.cloud_upload_outlined,
                 title: 'Backup & Restore',
                 onTap: () {
-                  Navigator.pop(sheetCtx);
                   if (onOpenBackupRestore != null) {
+                    // Keep More options on the back stack so back/swipe-back
+                    // returns directly to the tray (matching Customise Nav Bar).
                     onOpenBackupRestore();
                   } else {
+                    Navigator.pop(sheetCtx);
                     onOpenSettings();
                   }
                 },
               ),
-              _RowDivider(palette: palette),
+              _RowDivider(palette: livePalette),
               _MoreOptionRow(
-                palette: palette,
+                palette: livePalette,
                 icon: Icons.settings_outlined,
                 title: 'Settings',
                 onTap: () {
-                  Navigator.pop(sheetCtx);
                   onOpenSettings();
                 },
               ),
@@ -1704,6 +1707,7 @@ Future<void> showMediaViewerOverflowMenu({
   required VoidCallback onRename,
   required VoidCallback onEdit,
   VoidCallback? onUseAs,
+  VoidCallback? onCompare,
   required VoidCallback onToggleSlideshow,
   VoidCallback? onConfigureSlideshow,
   required VoidCallback onShowDetails,
@@ -1861,6 +1865,18 @@ Future<void> showMediaViewerOverflowMenu({
                                     onTap: () {
                                       Navigator.pop(dialogCtx);
                                       onUseAs();
+                                    },
+                                  ),
+                                ],
+                                if (onCompare != null && !item.isVideo) ...[
+                                  _RowDivider(palette: palette),
+                                  _MediaMenuRow(
+                                    palette: palette,
+                                    icon: Icons.compare_rounded,
+                                    title: 'Compare with...',
+                                    onTap: () {
+                                      Navigator.pop(dialogCtx);
+                                      onCompare();
                                     },
                                   ),
                                 ],
