@@ -32,12 +32,6 @@ const List<Color> _kFolderBadgeColors = [
   Color(0xFFFF8095),
 ];
 
-const LinearGradient _kHeroGradient = LinearGradient(
-  colors: [Color(0xFFFF9A62), Color(0xFFFF5FA2)],
-  begin: Alignment.centerLeft,
-  end: Alignment.centerRight,
-);
-
 /// Formats a size in megabytes using the most readable unit per value (KB, MB, GB, TB).
 String formatStorageMb(double mb) {
   if (mb <= 0) return '—';
@@ -516,28 +510,18 @@ class _StorageInsightsScreenState extends State<StorageInsightsScreen>
                                 decoration: BoxDecoration(
                                   color: palette.card,
                                   borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(
-                                    color: palette.divider.withValues(
-                                      alpha: 0.7,
-                                    ),
-                                    width: 0.7,
-                                  ),
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    ShaderMask(
-                                      shaderCallback: (bounds) =>
-                                          _kHeroGradient.createShader(bounds),
-                                      child: Text(
-                                        formatStorageMb(data.totalMb * t),
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 38,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: -0.5,
-                                          height: 1.05,
-                                        ),
+                                    Text(
+                                      formatStorageMb(data.totalMb * t),
+                                      style: TextStyle(
+                                        color: palette.accentSoftText,
+                                        fontSize: 38,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: -0.5,
+                                        height: 1.05,
                                       ),
                                     ),
                                     const SizedBox(height: 6),
@@ -681,10 +665,6 @@ class _StorageInsightsScreenState extends State<StorageInsightsScreen>
                             decoration: BoxDecoration(
                               color: palette.card,
                               borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: palette.divider.withValues(alpha: 0.6),
-                                width: 0.6,
-                              ),
                             ),
                             clipBehavior: Clip.antiAlias,
                             child: Column(
@@ -695,11 +675,11 @@ class _StorageInsightsScreenState extends State<StorageInsightsScreen>
                                   i++
                                 ) ...[
                                   if (i > 0)
-                                    Divider(
-                                      height: 1,
-                                      thickness: 0.6,
-                                      color: palette.divider,
-                                      indent: 50,
+                                    SizedBox(
+                                      height: 3,
+                                      child: ColoredBox(
+                                        color: palette.background,
+                                      ),
                                     ),
                                   _ExtraCategoryRow(
                                     stat: data.extraCategories[i],
@@ -876,10 +856,6 @@ class _FileTypeCard extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: palette.divider.withValues(alpha: 0.6),
-              width: 0.6,
-            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -961,7 +937,7 @@ class _ExtraCategoryRow extends StatelessWidget {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: stat.color.withValues(alpha: 0.16),
+                color: palette.elevated,
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(stat.icon, color: stat.color, size: 16),
@@ -1030,10 +1006,6 @@ class _HighlightTile extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: palette.divider.withValues(alpha: 0.6),
-              width: 0.6,
-            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

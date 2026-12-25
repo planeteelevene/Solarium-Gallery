@@ -95,6 +95,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
   int? _lastViewedIndex;
   String? _lastViewedMediaId;
   bool _didRestoreSavedScroll = false;
+  bool _hasAttemptedInitialLoad = false;
+  bool _didTriggerLoadWithPath = false;
 
   bool _isSearching = false;
   String _searchQuery = '';
@@ -153,8 +155,6 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
   void _pingScrubber() {
     if (!_scrubberVisible.value) _scrubberVisible.value = true;
     _scrubberHideTimer?.cancel();
-    _monthPillTimer?.cancel();
-    _monthPillVisible.dispose();
     if (_scrubberHeld) return;
     _scrubberHideTimer = Timer(const Duration(milliseconds: 1200), () {
       _scrubberVisible.value = false;
@@ -185,33 +185,83 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
   int? _pendingOmnidirIdx;
   bool _suppressNextTileTap = false;
 
-  void _tryRestoreSavedScroll(AlbumItem album) {
+  (String, int)? _visibleAnchorItem(List<MediaItem> items) {
+    if (items.isEmpty || !_scrollController.hasClients) return null;
+    final cols = widget.controller.settings.gridColumns.clamp(1, 32);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    const spacing = 1.5;
+    final tileSize = (viewportWidth - spacing * (cols - 1)) / cols;
+    final rowExtent = tileSize + spacing;
+    // Account for approximate header height before the grid starts.
+    const headerEstimate = 260.0;
+    final gridOffset = (_scrollController.offset - headerEstimate).clamp(
+      0.0,
+      double.infinity,
+    );
+    final row = (gridOffset / rowExtent).floor();
+    final idx = (row * cols).clamp(0, items.length - 1);
+    return (items[idx].id, idx);
+  }
+
+  void _tryRestoreSavedScroll(AlbumItem album, [List<MediaItem>? knownItems]) {
     if (_didRestoreSavedScroll ||
         !mounted ||
         !widget.controller.settings.rememberScrollPosition ||
         !_scrollController.hasClients) {
       return;
     }
+    final items = knownItems ?? _filteredItems(album);
+    if (items.isEmpty) {
+      if (album.hasLoadedAllItems) {
+        _didRestoreSavedScroll = true;
+      }
+      return;
+    }
     final memory = widget.controller.getAlbumViewMemory(widget.albumId);
     final savedOffset = memory.scrollOffset;
-    if (savedOffset <= 0 &&
-        (memory.viewerUri == null || memory.viewerUri!.isEmpty)) {
+    final anchorId = memory.viewerUri;
+    if (savedOffset <= 0 && (anchorId == null || anchorId.isEmpty)) {
       _didRestoreSavedScroll = true;
       return;
     }
+
     final maxScroll = _scrollController.position.maxScrollExtent;
+    // Prefer restoring by stable MediaStore item ID so newly added, filtered,
+    // or re-sorted items never scatter the saved position.
+    if (anchorId != null && anchorId.isNotEmpty) {
+      final targetIdx = items.indexWhere((m) => m.id == anchorId);
+      if (targetIdx >= 0) {
+        final cols = widget.controller.settings.gridColumns.clamp(1, 32);
+        final viewportWidth = MediaQuery.sizeOf(context).width;
+        const spacing = 1.5;
+        final tileSize = (viewportWidth - spacing * (cols - 1)) / cols;
+        final row = targetIdx ~/ cols;
+        final rowExtent = tileSize + spacing;
+        const headerEstimate = 260.0;
+        final rawOffset = (headerEstimate + row * rowExtent).clamp(
+          0.0,
+          maxScroll,
+        );
+        if (maxScroll > 0 && rawOffset >= 0) {
+          _scrollController.jumpTo(rawOffset);
+          _didRestoreSavedScroll = true;
+          return;
+        }
+      }
+      // If the saved item isn't in page 0 yet, wait for background pages
+      // instead of snapping prematurely to the top or clamping to page 0.
+      if (!album.hasLoadedAllItems) {
+        return;
+      }
+    }
+
+    // Legacy / deleted-item fallback using saved scrollOffset.
     if (savedOffset > 0 && maxScroll >= savedOffset) {
       _scrollController.jumpTo(savedOffset);
       _didRestoreSavedScroll = true;
     } else if (album.hasLoadedAllItems) {
       if (savedOffset > 0 && maxScroll > 0) {
         _scrollController.jumpTo(savedOffset.clamp(0.0, maxScroll));
-      } else if (memory.viewerUri != null && memory.viewerUri!.isNotEmpty) {
-        _scrollToViewedItem(
-          _filteredItems(album),
-          index: memory.viewerIndex,
-          mediaId: memory.viewerUri,
-        );
       }
       _didRestoreSavedScroll = true;
     }
@@ -227,12 +277,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
     final offset = _scrollController.hasClients
         ? _scrollController.offset.clamp(0.0, double.infinity)
         : current.scrollOffset;
+    final anchor = _visibleAnchorItem(_latestVisibleItems);
     widget.controller.saveAlbumViewMemory(
       widget.albumId,
       current.copyWith(
         scrollOffset: offset,
-        viewerIndex: _lastViewedIndex ?? current.viewerIndex,
-        viewerUri: _lastViewedMediaId ?? current.viewerUri,
+        viewerIndex: _lastViewedIndex ?? anchor?.$2 ?? current.viewerIndex,
+        viewerUri: _lastViewedMediaId ?? anchor?.$1 ?? current.viewerUri,
       ),
     );
   }
@@ -255,14 +306,34 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
     // strictly inside _filteredItems so GIFs stay visible in Photo albums.
     _mediaFilter = _DetailMediaFilter.all;
     _scrollController.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
+    final initial = widget.controller.findAlbumById(widget.albumId);
+    widget.controller.setFocusedAlbum(widget.albumId);
+    if (initial != null &&
+        initial.pathEntity != null &&
+        (initial.hasLoadedAllItems || initial.items.isNotEmpty)) {
+      _hasAttemptedInitialLoad = true;
+    }
+    if (initial?.pathEntity != null) {
+      _didTriggerLoadWithPath = true;
+    }
+    Future.microtask(() async {
       if (!mounted) return;
-      final initialAlbum = widget.controller.findAlbumById(widget.albumId);
-      if (initialAlbum != null) _tryRestoreSavedScroll(initialAlbum);
-      await widget.controller.ensureAlbumItemsLoaded(
-        widget.albumId,
-        loadAllPages: true,
-      );
+      final current = widget.controller.findAlbumById(widget.albumId);
+      if (current == null || current.pathEntity == null) {
+        // Wait for cold-start MediaStore hydration to attach pathEntity
+        // rather than marking initial load complete on a silent no-op.
+        return;
+      }
+      try {
+        await widget.controller.ensureAlbumItemsLoaded(
+          widget.albumId,
+          loadAllPages: true,
+        );
+      } finally {
+        if (mounted && !_hasAttemptedInitialLoad) {
+          setState(() => _hasAttemptedInitialLoad = true);
+        }
+      }
       if (!mounted) return;
       final loaded = widget.controller.findAlbumById(widget.albumId);
       if (loaded != null) {
@@ -271,14 +342,22 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
         });
       }
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final initialAlbum = widget.controller.findAlbumById(widget.albumId);
+      if (initialAlbum != null) _tryRestoreSavedScroll(initialAlbum);
+    });
   }
 
   @override
   void dispose() {
+    widget.controller.setFocusedAlbum(null);
     WidgetsBinding.instance.removeObserver(this);
     _flushAlbumScrollMemory();
     _autoScrollTimer?.cancel();
     _scrubberHideTimer?.cancel();
+    _monthPillTimer?.cancel();
+    _monthPillVisible.dispose();
     _scrubberVisible.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
@@ -619,15 +698,28 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
       _randomSeed,
     );
 
-    Iterable<MediaItem> items = showHidden
+    final baseItems = showHidden
         ? album.items
         : album.items.where((item) => !item.isHidden);
+    Iterable<MediaItem> items = baseItems;
     // Strict media-type separation for shared folders (e.g. Instagram):
     // Photo albums keep photos + GIFs/animated images; Video albums keep videos only.
     if (globalFilter == AlbumFilter.photoAlbums) {
       items = items.where((m) => !m.isVideo);
     } else if (globalFilter == AlbumFilter.videoAlbums) {
       items = items.where((m) => m.isVideo);
+    }
+    // Reconcile stale global filter: if a leftover Photo/Video filter hides
+    // every single item in an album when no inner filter/search is active,
+    // show the album's actual items instead of a false empty state.
+    if (items.isEmpty &&
+        baseItems.isNotEmpty &&
+        globalFilter != AlbumFilter.all &&
+        _mediaFilter == _DetailMediaFilter.all &&
+        _orientation == _DetailOrientation.any &&
+        _sizeFilter == _DetailSizeFilter.any &&
+        _searchQuery.trim().isEmpty) {
+      items = baseItems;
     }
     final albumIsScreenshots = album.title.toLowerCase().contains('screenshot');
     switch (_mediaFilter) {
@@ -724,6 +816,18 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
     final originalIndex = <String, int>{
       for (var i = 0; i < list.length; i++) list[i].id: i,
     };
+    final nameKey = _sortBy == _DetailSortBy.name
+        ? <String, String>{for (final m in list) m.id: m.title.toLowerCase()}
+        : const <String, String>{};
+    final sizeKey = _sortBy == _DetailSortBy.fileSize
+        ? <String, double>{for (final m in list) m.id: _parseSizeMb(m.sizeLabel)}
+        : const <String, double>{};
+    final areaKey = _sortBy == _DetailSortBy.resolution
+        ? <String, int>{for (final m in list) m.id: _pixelArea(m)}
+        : const <String, int>{};
+    final durKey = _sortBy == _DetailSortBy.duration
+        ? <String, int>{for (final m in list) m.id: _parseDurationSeconds(m)}
+        : const <String, int>{};
 
     int compareDesc(MediaItem a, MediaItem b) {
       int cmp;
@@ -751,13 +855,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
             );
           }
         case _DetailSortBy.name:
-          cmp = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+          cmp = (nameKey[a.id] ?? '').compareTo(nameKey[b.id] ?? '');
         case _DetailSortBy.fileSize:
-          cmp = _parseSizeMb(b.sizeLabel).compareTo(_parseSizeMb(a.sizeLabel));
+          cmp = (sizeKey[b.id] ?? 0).compareTo(sizeKey[a.id] ?? 0);
         case _DetailSortBy.resolution:
-          cmp = _pixelArea(b).compareTo(_pixelArea(a));
+          cmp = (areaKey[b.id] ?? 0).compareTo(areaKey[a.id] ?? 0);
         case _DetailSortBy.duration:
-          cmp = _parseDurationSeconds(b).compareTo(_parseDurationSeconds(a));
+          cmp = (durKey[b.id] ?? 0).compareTo(durKey[a.id] ?? 0);
         case _DetailSortBy.random:
           cmp = 0;
       }
@@ -2099,9 +2203,32 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
             ? album
             : album.copyWith(cachedCoverPath: widget.cachedCoverPath);
         final items = _filteredItems(album);
+        // Cold-start recovery: if the album opened while pathEntity was null
+        // (from persisted snapshot), wake MediaStore loading automatically the
+        // instant pathEntity arrives — no manual scrolling required!
+        if (album.pathEntity != null &&
+            !album.hasLoadedAllItems &&
+            album.items.isEmpty &&
+            !ctrl.isAlbumLoading(album.id) &&
+            !_didTriggerLoadWithPath) {
+          _didTriggerLoadWithPath = true;
+          Future.microtask(() async {
+            if (!mounted) return;
+            try {
+              await ctrl.ensureAlbumItemsLoaded(
+                widget.albumId,
+                loadAllPages: true,
+              );
+            } finally {
+              if (mounted && !_hasAttemptedInitialLoad) {
+                setState(() => _hasAttemptedInitialLoad = true);
+              }
+            }
+          });
+        }
         if (!_didRestoreSavedScroll && items.isNotEmpty) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _tryRestoreSavedScroll(album);
+            if (mounted) _tryRestoreSavedScroll(album, items);
           });
         }
         final gridCols = ctrl.settings.gridColumns.clamp(1, 32);
@@ -2161,14 +2288,17 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                 _scrollController.hasClients) {
                               final memory = widget.controller
                                   .getAlbumViewMemory(widget.albumId);
+                              final anchor = _visibleAnchorItem(items);
+                              // User scrolled manually: prefer current top-visible
+                              // anchor ID so returning after restart lands here.
+                              _lastViewedMediaId = null;
+                              _lastViewedIndex = null;
                               widget.controller.saveAlbumViewMemory(
                                 widget.albumId,
                                 memory.copyWith(
                                   scrollOffset: _scrollController.offset,
-                                  viewerIndex:
-                                      _lastViewedIndex ?? memory.viewerIndex,
-                                  viewerUri:
-                                      _lastViewedMediaId ?? memory.viewerUri,
+                                  viewerIndex: anchor?.$2 ?? memory.viewerIndex,
+                                  viewerUri: anchor?.$1 ?? memory.viewerUri,
                                 ),
                               );
                             }
@@ -2207,7 +2337,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                 ),
                               ),
                               if (items.isEmpty &&
-                                  ctrl.isAlbumLoading(album.id))
+                                  (ctrl.isAlbumLoading(album.id) ||
+                                      (!_hasAttemptedInitialLoad &&
+                                          !album.hasLoadedAllItems &&
+                                          album.displayItemCount > 0)))
                                 SliverFillRemaining(
                                   hasScrollBody: false,
                                   child: Center(
@@ -2221,47 +2354,56 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                 SliverFillRemaining(
                                   hasScrollBody: false,
                                   child: Center(
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          SolariumStrings.tx(
-                                            'No media items match this filter',
-                                          ),
-                                          style: TextStyle(
-                                            color: palette.textSecondary,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        if (_mediaFilter !=
-                                                _DetailMediaFilter.all ||
-                                            _orientation !=
-                                                _DetailOrientation.any ||
-                                            _sizeFilter !=
-                                                _DetailSizeFilter.any ||
-                                            _searchQuery.isNotEmpty) ...[
-                                          const SizedBox(height: 12),
-                                          FilledButton.tonal(
-                                            onPressed: () {
-                                              setState(() {
-                                                _mediaFilter =
-                                                    _DetailMediaFilter.all;
-                                                _orientation =
-                                                    _DetailOrientation.any;
-                                                _sizeFilter =
-                                                    _DetailSizeFilter.any;
-                                                _searchQuery = '';
-                                                _searchController.clear();
-                                              });
-                                            },
-                                            child: Text(
-                                              SolariumStrings.tx(
-                                                'Clear filters',
-                                              ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 24,
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            SolariumStrings.tx(
+                                              'No media items match this filter',
+                                            ),
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: palette.textSecondary,
+                                              fontWeight: FontWeight.w600,
                                             ),
                                           ),
+                                          if (_mediaFilter !=
+                                                  _DetailMediaFilter.all ||
+                                              _orientation !=
+                                                  _DetailOrientation.any ||
+                                              _sizeFilter !=
+                                                  _DetailSizeFilter.any ||
+                                              _searchQuery.isNotEmpty) ...[
+                                            const SizedBox(height: 12),
+                                            FilledButton.tonal(
+                                              onPressed: () {
+                                                setState(() {
+                                                  _mediaFilter =
+                                                      _DetailMediaFilter.all;
+                                                  _orientation =
+                                                      _DetailOrientation.any;
+                                                  _sizeFilter =
+                                                      _DetailSizeFilter.any;
+                                                  _searchQuery = '';
+                                                  _searchController.clear();
+                                                });
+                                              },
+                                              child: Text(
+                                                SolariumStrings.tx(
+                                                  'Clear filters',
+                                                ),
+                                                textAlign: TextAlign.center,
+                                              ),
+                                            ),
+                                          ],
                                         ],
-                                      ],
+                                      ),
                                     ),
                                   ),
                                 )
@@ -2377,8 +2519,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                   ignoring: !visible,
                                   child: _CircleIconButton(
                                     icon: Icons.arrow_upward_rounded,
-                                    backgroundColor: palette.elevated
-                                        .withValues(alpha: 0.92),
+                                    backgroundColor: palette.elevated,
                                     iconColor: palette.textSecondary,
                                     onTap: () {
                                       HapticFeedback.lightImpact();
@@ -2402,7 +2543,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                                 : Icons.search_rounded,
                             backgroundColor: _isSearching
                                 ? palette.accentPill
-                                : palette.elevated.withValues(alpha: 0.92),
+                                : palette.elevated,
                             iconColor: _isSearching
                                 ? palette.accentPillText
                                 : palette.textSecondary,
@@ -2427,9 +2568,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           const SizedBox(width: 8),
                           _CircleIconButton(
                             icon: Icons.more_vert_rounded,
-                            backgroundColor: palette.elevated.withValues(
-                              alpha: 0.92,
-                            ),
+                            backgroundColor: palette.elevated,
                             iconColor: palette.textSecondary,
                             onTap: () => _openFolderMenu(ctrl, palette, album),
                           ),
@@ -2446,35 +2585,63 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           opacity: _isSearching ? 1 : 0,
                           duration: const Duration(milliseconds: 160),
                           child: Container(
-                            height: 42,
+                            height: 44,
                             decoration: BoxDecoration(
                               color: palette.pill,
-                              borderRadius: BorderRadius.circular(21),
-                              border: Border.all(color: palette.border),
+                              borderRadius: BorderRadius.circular(22),
                             ),
                             child: TextField(
                               controller: _searchController,
                               focusNode: _searchFocusNode,
+                              textAlign: TextAlign.start,
+                              textAlignVertical: TextAlignVertical.center,
                               onChanged: (value) =>
                                   setState(() => _searchQuery = value),
                               style: TextStyle(
                                 color: palette.textPrimary,
-                                fontSize: 13.5,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w600,
                               ),
                               decoration: InputDecoration(
                                 hintText: 'Search in ${album.title}...',
                                 hintStyle: TextStyle(
                                   color: palette.textSecondary,
+                                  fontWeight: FontWeight.w500,
                                 ),
                                 prefixIcon: Icon(
                                   Icons.search_rounded,
                                   color: palette.textSecondary,
-                                  size: 18,
+                                  size: 20,
+                                ),
+                                prefixIconConstraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
+                                ),
+                                suffixIcon: _searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        padding: EdgeInsets.zero,
+                                        icon: Icon(
+                                          Icons.close_rounded,
+                                          color: palette.textSecondary,
+                                          size: 18,
+                                        ),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() => _searchQuery = '');
+                                        },
+                                      )
+                                    : null,
+                                suffixIconConstraints: const BoxConstraints(
+                                  minWidth: 44,
+                                  minHeight: 44,
                                 ),
                                 border: InputBorder.none,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  vertical: 10,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.only(
+                                  right: 16,
                                 ),
                               ),
                             ),
@@ -2482,7 +2649,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                         ),
                       ),
                     ),
-                    // Right-aligned date pill + slim scroll thumb indicator
+                    // Right-aligned date pill + thumb-only draggable scrollbar handle.
+                    // Empty track/rail/gutter taps are ignored completely.
                     if (!_selectionMode)
                       ListenableBuilder(
                         listenable: _scrollNotifier,
@@ -2492,95 +2660,112 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           top:
                               _grabberTop(context) +
                               (_scrollFraction * _grabberTravel(context)),
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            // Scrub locally; never recreate or remount the
-                            // album viewer when the handle is touched.
-                            onVerticalDragStart: (_) {
-                              _scrubberHeld = true;
-                              _pingScrubber();
-                            },
-                            onVerticalDragUpdate: (details) {
-                              _pingScrubber();
-                              _seekFastScroll(details.globalPosition);
-                            },
-                            onVerticalDragEnd: (_) {
-                              _scrubberHeld = false;
-                              _pingScrubber();
-                            },
-                            onVerticalDragCancel: () {
-                              _scrubberHeld = false;
-                              _pingScrubber();
-                            },
-                            child: ValueListenableBuilder<bool>(
-                              valueListenable: _scrubberVisible,
-                              builder: (context, visible, child) =>
-                                  AnimatedOpacity(
-                                    opacity: visible ? 1 : 0,
-                                    duration: Duration(
-                                      milliseconds: visible ? 120 : 350,
-                                    ),
-                                    child: child,
-                                  ),
-                              child: Padding(
-                                padding: const EdgeInsets.only(left: 36),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Builder(
-                                      builder: (context) {
-                                        final badge = _currentDateBadge(
-                                          album,
-                                          items,
-                                        );
-                                        _noteMonthBadge(badge);
-                                        return ValueListenableBuilder<bool>(
-                                          valueListenable: _monthPillVisible,
-                                          builder: (context, show, _) =>
-                                              AnimatedOpacity(
-                                                opacity: show ? 1 : 0,
-                                                duration: const Duration(
-                                                  milliseconds: 180,
-                                                ),
-                                                child: Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 12,
-                                                        vertical: 5,
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: _scrubberVisible,
+                            builder: (context, visible, _) => AnimatedOpacity(
+                              opacity: visible ? 1 : 0,
+                              duration: Duration(
+                                milliseconds: visible ? 120 : 350,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ExcludeSemantics(
+                                    child: SelectionContainer.disabled(
+                                      child: Builder(
+                                        builder: (context) {
+                                          final badge = _currentDateBadge(
+                                            album,
+                                            items,
+                                          );
+                                          _noteMonthBadge(badge);
+                                          return ValueListenableBuilder<bool>(
+                                            valueListenable: _monthPillVisible,
+                                            builder: (context, show, _) =>
+                                                IgnorePointer(
+                                                  ignoring: !(visible && show),
+                                                  child: AbsorbPointer(
+                                                    absorbing: visible && show,
+                                                    child: AnimatedOpacity(
+                                                      opacity: show ? 1 : 0,
+                                                      duration: const Duration(
+                                                        milliseconds: 180,
                                                       ),
-                                                  decoration: BoxDecoration(
-                                                    color: palette.accentPill
-                                                        .withValues(alpha: 0.94),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          16,
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 12,
+                                                              vertical: 5,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: palette
+                                                              .accentPill,
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                16,
+                                                              ),
                                                         ),
-                                                  ),
-                                                  child: Text(
-                                                    badge,
-                                                    style: const TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w800,
+                                                        child: Text(
+                                                          badge,
+                                                          style: TextStyle(
+                                                            color: palette
+                                                                .accentPillText,
+                                                            fontSize: 11.5,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                          ),
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                        );
-                                      },
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      width: 11,
-                                      height: 54,
-                                      decoration: BoxDecoration(
-                                        color: palette.sliderActive,
-                                        borderRadius: BorderRadius.circular(3),
+                                          );
+                                        },
                                       ),
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  IgnorePointer(
+                                    ignoring: !visible,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      // Thumb-only hit target: never jump on rail taps,
+                                      // only begin scrubbing when dragging directly on thumb.
+                                      onVerticalDragStart: (_) {
+                                        _scrubberHeld = true;
+                                        _pingScrubber();
+                                      },
+                                      onVerticalDragUpdate: (details) {
+                                        _pingScrubber();
+                                        _seekFastScroll(details.globalPosition);
+                                      },
+                                      onVerticalDragEnd: (_) {
+                                        _scrubberHeld = false;
+                                        _pingScrubber();
+                                      },
+                                      onVerticalDragCancel: () {
+                                        _scrubberHeld = false;
+                                        _pingScrubber();
+                                      },
+                                      child: SizedBox(
+                                        width: 26,
+                                        height: _scrollGrabberHeight,
+                                        child: Align(
+                                          alignment: Alignment.centerRight,
+                                          child: Container(
+                                            width: 11,
+                                            height: _scrollGrabberHeight,
+                                            decoration: BoxDecoration(
+                                              color: palette.sliderActive,
+                                              borderRadius:
+                                                  BorderRadius.circular(3),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -2977,14 +3162,14 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
   }) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       clipBehavior: Clip.antiAlias,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (sheetCtx) {
-        final groupColor = palette.elevated;
+        final groupColor = palette.card;
         return SafeArea(
           top: false,
           child: Padding(
@@ -3017,10 +3202,6 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                   clipBehavior: Clip.antiAlias,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(22),
-                    side: BorderSide(
-                      color: palette.divider.withValues(alpha: 0.8),
-                      width: 0.6,
-                    ),
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -3034,10 +3215,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           setState(() => _selectionMode = true);
                         },
                       ),
-                      Divider(
-                        height: 0.6,
-                        thickness: 0.6,
-                        color: palette.divider.withValues(alpha: 0.7),
+                      SizedBox(
+                        height: 3,
+                        width: double.infinity,
+                        child: ColoredBox(color: palette.background),
                       ),
                       _AlbumActionMenuRow(
                         palette: palette,
@@ -3055,10 +3236,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           }
                         },
                       ),
-                      Divider(
-                        height: 0.6,
-                        thickness: 0.6,
-                        color: palette.divider.withValues(alpha: 0.7),
+                      SizedBox(
+                        height: 3,
+                        width: double.infinity,
+                        child: ColoredBox(color: palette.background),
                       ),
                       _AlbumActionMenuRow(
                         palette: palette,
@@ -3069,10 +3250,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           _showSortFilterSheet(palette);
                         },
                       ),
-                      Divider(
-                        height: 0.6,
-                        thickness: 0.6,
-                        color: palette.divider.withValues(alpha: 0.7),
+                      SizedBox(
+                        height: 3,
+                        width: double.infinity,
+                        child: ColoredBox(color: palette.background),
                       ),
                       _AlbumActionMenuRow(
                         palette: palette,
@@ -3084,10 +3265,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           _showGridDensitySheet(palette);
                         },
                       ),
-                      Divider(
-                        height: 0.6,
-                        thickness: 0.6,
-                        color: palette.divider.withValues(alpha: 0.7),
+                      SizedBox(
+                        height: 3,
+                        width: double.infinity,
+                        child: ColoredBox(color: palette.background),
                       ),
                       _AlbumActionMenuRow(
                         palette: palette,
@@ -3101,10 +3282,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                           });
                         },
                       ),
-                      Divider(
-                        height: 0.6,
-                        thickness: 0.6,
-                        color: palette.divider.withValues(alpha: 0.7),
+                      SizedBox(
+                        height: 3,
+                        width: double.infinity,
+                        child: ColoredBox(color: palette.background),
                       ),
                       _AlbumActionMenuRow(
                         palette: palette,
@@ -3150,10 +3331,6 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                 decoration: BoxDecoration(
                   color: palette.elevated,
                   borderRadius: BorderRadius.circular(30),
-                  border: Border.all(
-                    color: palette.border.withValues(alpha: 0.5),
-                    width: 0.8,
-                  ),
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(29),
@@ -3162,7 +3339,7 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
                         album.coverAsset != null ||
                             album.coverOverridePath != null ||
                             album.cachedCoverPath != null
-                        ? 0.92
+                        ? 1.0
                         : 0.14,
                     child: AlbumCoverArtwork(album: album),
                   ),
@@ -3203,9 +3380,11 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen>
               color: palette.textPrimary,
               fontSize: 22,
               fontWeight: FontWeight.w800,
-              fontFamily: SolariumTheme.fontFamilyFor(ctrl.settings.appFont),
+              fontFamily: SolariumTheme.fontFamilyFor(
+                ctrl.settings.displayFont ?? ctrl.settings.appFont,
+              ),
               letterSpacing: SolariumTheme.letterSpacingAdjustment(
-                ctrl.settings.appFont,
+                ctrl.settings.displayFont ?? ctrl.settings.appFont,
               ),
             ),
           ),
@@ -3657,7 +3836,15 @@ class _AlbumActionMenuRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
           child: Row(
             children: [
-              Icon(icon, size: 21, color: palette.textSecondary),
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: palette.accentPill,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, size: 18, color: palette.accentPillText),
+              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
@@ -3672,7 +3859,7 @@ class _AlbumActionMenuRow extends StatelessWidget {
               Icon(
                 Icons.chevron_right_rounded,
                 size: 19,
-                color: palette.textSecondary.withValues(alpha: 0.65),
+                color: palette.textSecondary,
               ),
             ],
           ),

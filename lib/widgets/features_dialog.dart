@@ -206,10 +206,6 @@ class SolariumFeaturesScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 color: palette.elevated,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: palette.border.withValues(alpha: 0.7),
-                  width: 0.8,
-                ),
               ),
               child: Row(
                 children: [
@@ -252,24 +248,20 @@ class SolariumFeaturesScreen extends StatelessWidget {
             decoration: BoxDecoration(
               color: palette.elevated,
               borderRadius: BorderRadius.circular(18),
-              border: Border.all(
-                color: palette.border.withValues(alpha: 0.65),
-                width: 0.8,
-              ),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 38,
-                  height: 38,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: palette.pill,
-                    borderRadius: BorderRadius.circular(12),
+                    color: palette.accentPill,
+                    shape: BoxShape.circle,
                   ),
                   child: Icon(
                     entry.icon,
-                    color: palette.accentSoftText,
+                    color: palette.accentPillText,
                     size: 20,
                   ),
                 ),

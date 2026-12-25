@@ -5,7 +5,15 @@ enum AlbumFilter { all, photoAlbums, videoAlbums }
 
 enum AlbumSortMode { custom, name, itemCount, size }
 
-enum AppThemeOption { system, light, dark }
+enum AppThemeOption { system, light, dark, amoled }
+
+enum AppContrastOption { normal, medium, high }
+
+enum AppTypographyStyle { condensed, expressive }
+
+enum AppPaletteSource { preset, materialYou, customHex }
+
+enum AppColorFidelity { exact, muted }
 
 enum TrashAutoDeleteOption { days7, days15, days30, off }
 
@@ -650,13 +658,26 @@ class BatchRenameResult {
 class AppSettings {
   const AppSettings({
     this.themeOption = AppThemeOption.dark,
+    this.contrastOption = AppContrastOption.normal,
+    this.typographyStyle = AppTypographyStyle.expressive,
+    this.paletteSource = AppPaletteSource.preset,
+    this.colorFidelity = AppColorFidelity.exact,
     this.accentColor = const Color(0xFFFFFFFF),
+    this.customSpectrumColor,
+    this.dynamicSeedColor,
+    this.savedCustomPalettes = const [],
     this.surfaceGreyColor,
     this.amoledPitchBlack = false,
     this.materialYouDynamic = false,
+    this.materialYouVariant = 'gray_purple',
+    this.materialYouCustomSeed,
     this.appFont = 'System Default',
     this.customFontName,
     this.customFontPath,
+    this.displayFont,
+    this.displayFontPath,
+    this.bodyFont,
+    this.bodyFontPath,
     this.rememberScrollPosition = true,
     this.showHiddenItems = false,
     this.gridColumns = 7,
@@ -701,13 +722,26 @@ class AppSettings {
   });
 
   final AppThemeOption themeOption;
+  final AppContrastOption contrastOption;
+  final AppTypographyStyle typographyStyle;
+  final AppPaletteSource paletteSource;
+  final AppColorFidelity colorFidelity;
   final Color accentColor;
+  final Color? customSpectrumColor;
+  final Color? dynamicSeedColor;
+  final List<int> savedCustomPalettes;
   final Color? surfaceGreyColor;
   final bool amoledPitchBlack;
   final bool materialYouDynamic;
+  final String materialYouVariant;
+  final Color? materialYouCustomSeed;
   final String appFont;
   final String? customFontName;
   final String? customFontPath;
+  final String? displayFont;
+  final String? displayFontPath;
+  final String? bodyFont;
+  final String? bodyFontPath;
   final bool rememberScrollPosition;
   final bool showHiddenItems;
   final int gridColumns;
@@ -740,15 +774,31 @@ class AppSettings {
 
   AppSettings copyWith({
     AppThemeOption? themeOption,
+    AppContrastOption? contrastOption,
+    AppTypographyStyle? typographyStyle,
+    AppPaletteSource? paletteSource,
+    AppColorFidelity? colorFidelity,
     Color? accentColor,
+    Color? customSpectrumColor,
+    bool clearCustomSpectrumColor = false,
+    Color? dynamicSeedColor,
+    List<int>? savedCustomPalettes,
     Color? surfaceGreyColor,
     bool clearSurfaceGreyColor = false,
     bool? amoledPitchBlack,
     bool? materialYouDynamic,
+    String? materialYouVariant,
+    Color? materialYouCustomSeed,
     String? appFont,
     String? customFontName,
     String? customFontPath,
     bool clearCustomFont = false,
+    String? displayFont,
+    String? displayFontPath,
+    bool clearDisplayFont = false,
+    String? bodyFont,
+    String? bodyFontPath,
+    bool clearBodyFont = false,
     bool? rememberScrollPosition,
     bool? showHiddenItems,
     int? gridColumns,
@@ -783,12 +833,24 @@ class AppSettings {
   }) {
     return AppSettings(
       themeOption: themeOption ?? this.themeOption,
+      contrastOption: contrastOption ?? this.contrastOption,
+      typographyStyle: typographyStyle ?? this.typographyStyle,
+      paletteSource: paletteSource ?? this.paletteSource,
+      colorFidelity: colorFidelity ?? this.colorFidelity,
       accentColor: accentColor ?? this.accentColor,
+      customSpectrumColor: clearCustomSpectrumColor
+          ? null
+          : (customSpectrumColor ?? this.customSpectrumColor),
+      dynamicSeedColor: dynamicSeedColor ?? this.dynamicSeedColor,
+      savedCustomPalettes: savedCustomPalettes ?? this.savedCustomPalettes,
       surfaceGreyColor: clearSurfaceGreyColor
           ? null
           : (surfaceGreyColor ?? this.surfaceGreyColor),
       amoledPitchBlack: amoledPitchBlack ?? this.amoledPitchBlack,
       materialYouDynamic: materialYouDynamic ?? this.materialYouDynamic,
+      materialYouVariant: materialYouVariant ?? this.materialYouVariant,
+      materialYouCustomSeed:
+          materialYouCustomSeed ?? this.materialYouCustomSeed,
       appFont: appFont ?? this.appFont,
       customFontName: clearCustomFont
           ? null
@@ -796,6 +858,16 @@ class AppSettings {
       customFontPath: clearCustomFont
           ? null
           : (customFontPath ?? this.customFontPath),
+      displayFont: clearDisplayFont
+          ? null
+          : (displayFont ?? this.displayFont),
+      displayFontPath: clearDisplayFont
+          ? null
+          : (displayFontPath ?? this.displayFontPath),
+      bodyFont: clearBodyFont ? null : (bodyFont ?? this.bodyFont),
+      bodyFontPath: clearBodyFont
+          ? null
+          : (bodyFontPath ?? this.bodyFontPath),
       rememberScrollPosition:
           rememberScrollPosition ?? this.rememberScrollPosition,
       showHiddenItems: showHiddenItems ?? this.showHiddenItems,

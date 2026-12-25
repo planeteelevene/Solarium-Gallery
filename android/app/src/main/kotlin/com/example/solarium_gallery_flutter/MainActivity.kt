@@ -154,6 +154,29 @@ class MainActivity : FlutterFragmentActivity() {
                     "checkPermissions" -> {
                         result.success(getPermissionSnapshot())
                     }
+                    "getDynamicPaletteColors" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            try {
+                                val accent = ContextCompat.getColor(this, android.R.color.system_accent1_500)
+                                val neutralDark = ContextCompat.getColor(this, android.R.color.system_neutral1_900)
+                                val neutralMid = ContextCompat.getColor(this, android.R.color.system_neutral2_800)
+                                val neutralLight = ContextCompat.getColor(this, android.R.color.system_neutral1_50)
+                                result.success(
+                                    mapOf(
+                                        "available" to true,
+                                        "accent" to accent,
+                                        "neutralDark" to neutralDark,
+                                        "neutralMid" to neutralMid,
+                                        "neutralLight" to neutralLight
+                                    )
+                                )
+                            } catch (_: Exception) {
+                                result.success(mapOf("available" to false))
+                            }
+                        } else {
+                            result.success(mapOf("available" to false))
+                        }
+                    }
                     "authenticateBiometric" -> {
                         val title = call.argument<String>("title") ?: "Unlock Vault"
                         val subtitle = call.argument<String>("subtitle")
@@ -431,13 +454,12 @@ class MainActivity : FlutterFragmentActivity() {
                         val mode = call.argument<String>("mode") ?: "unspecified"
                         runOnUiThread {
                             requestedOrientation = when (mode) {
-                                "full_sensor" -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-                                "user" -> ActivityInfo.SCREEN_ORIENTATION_USER
-                                "lock_current" -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
-                                "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                // Enforce portrait unless the user triggers an explicit
+                                // opt-in landscape action. Never auto-rotate via sensor.
                                 "landscape_left" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                                 "landscape_right" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-                                else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                                "lock_current" -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                                else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                             }
                         }
                         result.success(true)

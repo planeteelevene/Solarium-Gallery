@@ -45,8 +45,8 @@ class ActiveVideoMiniBar extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: (_) => HapticFeedback.selectionClick(),
                 child: Material(
-                  color: palette.card.withValues(alpha: 0.94),
-                  elevation: 6,
+                  color: palette.card,
+                  elevation: 0,
                   borderRadius: BorderRadius.circular(24),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -55,9 +55,6 @@ class ActiveVideoMiniBar extends StatelessWidget {
                       padding: const EdgeInsets.fromLTRB(8, 6, 6, 6),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(24),
-                        border: Border.all(
-                          color: palette.border.withValues(alpha: 0.45),
-                        ),
                       ),
                       child: Row(
                         children: [

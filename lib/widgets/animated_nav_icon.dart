@@ -203,13 +203,14 @@ class _AnimatedNavIconState extends State<AnimatedNavIcon>
         );
 
       case NavIconMotionKind.settings:
-        return Transform(
-          alignment: Alignment.center,
-          transform: _perspective()
-            ..rotateX(0.32 * wave)
-            ..rotateY(0.32 * wave)
-            ..rotateZ(math.pi * 2 * eased),
-          child: _paintPart(_GlyphPart.full),
+        // Flat GPU-friendly rotation inside RepaintBoundary — avoids 3D
+        // perspective clipping/tearing right before Settings transitions in.
+        return RepaintBoundary(
+          child: Transform.rotate(
+            alignment: Alignment.center,
+            angle: math.pi * eased,
+            child: _paintPart(_GlyphPart.full),
+          ),
         );
 
       case NavIconMotionKind.more:

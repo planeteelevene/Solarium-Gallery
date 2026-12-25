@@ -518,22 +518,61 @@ class _HiddenAlbumsScreenState extends State<HiddenAlbumsScreen> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (value) => setState(() => _query = value),
-                  style: TextStyle(color: palette.textPrimary),
-                  decoration: InputDecoration(
-                    hintText: 'Search hidden albums...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            onPressed: () {
-                              _searchController.clear();
-                              setState(() => _query = '');
-                            },
-                            icon: const Icon(Icons.clear_rounded),
-                          ),
+                child: Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: palette.pill,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: TextField(
+                    controller: _searchController,
+                    textAlign: TextAlign.start,
+                    textAlignVertical: TextAlignVertical.center,
+                    onChanged: (value) => setState(() => _query = value),
+                    style: TextStyle(
+                      color: palette.textPrimary,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Search hidden albums...',
+                      hintStyle: TextStyle(
+                        color: palette.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        color: palette.textSecondary,
+                        size: 20,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              },
+                              icon: Icon(
+                                Icons.clear_rounded,
+                                color: palette.textSecondary,
+                                size: 18,
+                              ),
+                            ),
+                      suffixIconConstraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.only(right: 16),
+                    ),
                   ),
                 ),
               ),
@@ -1009,23 +1048,61 @@ Future<void> _showHideAlbumPicker(
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                      child: TextField(
-                        controller: searchController,
-                        onChanged: (v) => setSheetState(() => query = v),
-                        style: TextStyle(color: palette.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: 'Search albums...',
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          isDense: true,
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  onPressed: () {
-                                    searchController.clear();
-                                    setSheetState(() => query = '');
-                                  },
-                                  icon: const Icon(Icons.clear_rounded),
-                                ),
+                      child: Container(
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: palette.pill,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: TextField(
+                          controller: searchController,
+                          textAlign: TextAlign.start,
+                          textAlignVertical: TextAlignVertical.center,
+                          onChanged: (v) => setSheetState(() => query = v),
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'Search albums...',
+                            hintStyle: TextStyle(
+                              color: palette.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            prefixIcon: Icon(
+                              Icons.search_rounded,
+                              color: palette.textSecondary,
+                              size: 20,
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            suffixIcon: query.isEmpty
+                                ? null
+                                : IconButton(
+                                    onPressed: () {
+                                      searchController.clear();
+                                      setSheetState(() => query = '');
+                                    },
+                                    icon: Icon(
+                                      Icons.clear_rounded,
+                                      color: palette.textSecondary,
+                                      size: 18,
+                                    ),
+                                  ),
+                            suffixIconConstraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.only(right: 16),
+                          ),
                         ),
                       ),
                     ),
@@ -1291,23 +1368,61 @@ Future<void> _showFolderPicker(
                     ),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                      child: TextField(
-                        controller: searchController,
-                        onChanged: (v) => setSheetState(() => query = v),
-                        style: TextStyle(color: palette.textPrimary),
-                        decoration: InputDecoration(
-                          hintText: 'Search folders...',
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          isDense: true,
-                          suffixIcon: query.isEmpty
-                              ? null
-                              : IconButton(
-                                  onPressed: () {
-                                    searchController.clear();
-                                    setSheetState(() => query = '');
-                                  },
-                                  icon: const Icon(Icons.clear_rounded),
-                                ),
+                      child: Container(
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: palette.pill,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: TextField(
+                          controller: searchController,
+                          textAlign: TextAlign.start,
+                          textAlignVertical: TextAlignVertical.center,
+                          onChanged: (v) => setSheetState(() => query = v),
+                          style: TextStyle(
+                            color: palette.textPrimary,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'Search folders...',
+                            hintStyle: TextStyle(
+                              color: palette.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            prefixIcon: Icon(
+                              Icons.search_rounded,
+                              color: palette.textSecondary,
+                              size: 20,
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            suffixIcon: query.isEmpty
+                                ? null
+                                : IconButton(
+                                    onPressed: () {
+                                      searchController.clear();
+                                      setSheetState(() => query = '');
+                                    },
+                                    icon: Icon(
+                                      Icons.clear_rounded,
+                                      color: palette.textSecondary,
+                                      size: 18,
+                                    ),
+                                  ),
+                            suffixIconConstraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 44,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.only(right: 16),
+                          ),
                         ),
                       ),
                     ),

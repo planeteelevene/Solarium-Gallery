@@ -238,7 +238,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetCtx) => ListenableBuilder(
@@ -261,116 +261,105 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: palette.elevated,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: palette.border.withValues(alpha: 0.7),
-                        width: 0.8,
+                  _SettingsGroupCard(
+                    palette: palette,
+                    children: [
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.shield_rounded,
+                        title: 'Vault protection',
+                        subtitle: settings.vaultProtectionEnabled
+                            ? (settings.vaultUseBiometric
+                                  ? 'Fingerprint (with PIN fallback)'
+                                  : 'PIN protection enabled')
+                            : 'Require authentication before opening Vault',
+                        value: settings.vaultProtectionEnabled,
+                        onChanged: ctrl.setVaultProtection,
                       ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.shield_rounded,
-                          title: 'Vault protection',
-                          subtitle: settings.vaultProtectionEnabled
-                              ? (settings.vaultUseBiometric
-                                    ? 'Fingerprint (with PIN fallback)'
-                                    : 'PIN protection enabled')
-                              : 'Require authentication before opening Vault',
-                          value: settings.vaultProtectionEnabled,
-                          onChanged: ctrl.setVaultProtection,
-                        ),
-                        Divider(height: 1, color: palette.divider),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                          child: Row(
-                            children: [
-                              Icon(
-                                settings.vaultUseBiometric
-                                    ? Icons.fingerprint_rounded
-                                    : Icons.pin_outlined,
-                                size: 20,
-                                color: palette.accentSoftText,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Text(
-                                  'Unlock method',
-                                  style: TextStyle(
-                                    color: palette.textPrimary,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              ChoiceChip(
-                                label: const Text('PIN'),
-                                selected: !settings.vaultUseBiometric,
-                                onSelected: (_) =>
-                                    ctrl.setVaultUseBiometric(false),
-                                selectedColor: palette.accentPill,
-                                labelStyle: TextStyle(
-                                  color: !settings.vaultUseBiometric
-                                      ? palette.accentPillText
-                                      : palette.textSecondary,
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        child: Row(
+                          children: [
+                            _SettingsIconBox(
+                              icon: settings.vaultUseBiometric
+                                  ? Icons.fingerprint_rounded
+                                  : Icons.pin_outlined,
+                              palette: palette,
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Text(
+                                'Unlock method',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 15,
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 12,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              ChoiceChip(
-                                label: const Text('Fingerprint'),
-                                selected: settings.vaultUseBiometric,
-                                onSelected: (_) =>
-                                    ctrl.setVaultUseBiometric(true),
-                                selectedColor: palette.accentPill,
-                                labelStyle: TextStyle(
-                                  color: settings.vaultUseBiometric
-                                      ? palette.accentPillText
-                                      : palette.textSecondary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12,
-                                ),
+                            ),
+                            ChoiceChip(
+                              label: const Text('PIN'),
+                              selected: !settings.vaultUseBiometric,
+                              onSelected: (_) =>
+                                  ctrl.setVaultUseBiometric(false),
+                              selectedColor: palette.accentPill,
+                              backgroundColor: palette.pill,
+                              side: BorderSide.none,
+                              labelStyle: TextStyle(
+                                color: !settings.vaultUseBiometric
+                                    ? palette.accentPillText
+                                    : palette.textSecondary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 8),
+                            ChoiceChip(
+                              label: const Text('Fingerprint'),
+                              selected: settings.vaultUseBiometric,
+                              onSelected: (_) =>
+                                  ctrl.setVaultUseBiometric(true),
+                              selectedColor: palette.accentPill,
+                              backgroundColor: palette.pill,
+                              side: BorderSide.none,
+                              labelStyle: TextStyle(
+                                color: settings.vaultUseBiometric
+                                    ? palette.accentPillText
+                                    : palette.textSecondary,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
                         ),
-                        Divider(height: 1, color: palette.divider),
-                        _ActionPillSettingsRow(
-                          palette: palette,
-                          icon: Icons.password_rounded,
-                          title: settings.vaultPin == null
-                              ? 'Set Vault PIN'
-                              : 'Change Vault PIN',
-                          subtitle: settings.vaultPin == null
-                              ? 'Add a PIN for protected Vault access'
-                              : 'Update the PIN used to unlock Vault',
-                          buttonLabel: settings.vaultPin == null
-                              ? 'Set'
-                              : 'Change',
-                          onPressed: () => _setVaultPin(ctrl, palette),
-                        ),
-                        Divider(height: 1, color: palette.divider),
-                        _ChevronSettingsRow(
-                          palette: palette,
-                          icon: Icons.lock_open_rounded,
-                          title: 'Open Vault',
-                          subtitle: ctrl.vaultItems.isEmpty
-                              ? 'Empty'
-                              : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted',
-                          onTap: () {
-                            Navigator.pop(sheetCtx);
-                            _openVault(ctrl, palette);
-                          },
-                        ),
-                      ],
-                    ),
+                      ),
+                      _ActionPillSettingsRow(
+                        palette: palette,
+                        icon: Icons.password_rounded,
+                        title: settings.vaultPin == null
+                            ? 'Set Vault PIN'
+                            : 'Change Vault PIN',
+                        subtitle: settings.vaultPin == null
+                            ? 'Add a PIN for protected Vault access'
+                            : 'Update the PIN used to unlock Vault',
+                        buttonLabel: settings.vaultPin == null
+                            ? 'Set'
+                            : 'Change',
+                        onPressed: () => _setVaultPin(ctrl, palette),
+                      ),
+                      _ChevronSettingsRow(
+                        palette: palette,
+                        icon: Icons.lock_open_rounded,
+                        title: 'Open Vault',
+                        subtitle: ctrl.vaultItems.isEmpty
+                            ? 'Empty'
+                            : '${ctrl.vaultItems.length} item${ctrl.vaultItems.length == 1 ? '' : 's'} vaulted',
+                        onTap: () {
+                          Navigator.pop(sheetCtx);
+                          _openVault(ctrl, palette);
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -387,7 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       clipBehavior: Clip.antiAlias,
       isScrollControlled: true,
       useSafeArea: true,
@@ -423,59 +412,47 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Material(
-                    color: palette.elevated,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      side: BorderSide(
-                        color: palette.divider.withValues(alpha: 0.8),
-                        width: 0.6,
+                  _SettingsGroupCard(
+                    palette: palette,
+                    children: [
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.view_carousel_outlined,
+                        title: 'Carousel scrubber',
+                        subtitle:
+                            'Continuous bottom scrubber when swiping media',
+                        value: settings.carouselEnabled,
+                        onChanged: ctrl.setCarouselEnabled,
                       ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: _withDividers(palette, [
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.view_carousel_outlined,
-                          title: 'Carousel scrubber',
-                          subtitle:
-                              'Continuous bottom scrubber when swiping media',
-                          value: settings.carouselEnabled,
-                          onChanged: ctrl.setCarouselEnabled,
-                        ),
-                        _ChevronSettingsRow(
-                          palette: palette,
-                          icon: Icons.slideshow_rounded,
-                          title: 'Slideshow',
-                          subtitle:
-                              '${settings.slideshowIntervalSeconds}s · ${settings.slideshowTransition == SlideshowTransition.none ? 'Cut' : settings.slideshowTransition.name}${settings.slideshowShuffle ? ' · Shuffle' : ''}${settings.slideshowLoop ? ' · Loop' : ''}',
-                          onTap: () =>
-                              _showSlideshowSettingsSheet(ctrl, palette),
-                        ),
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.open_with_rounded,
-                          title: 'Omnidirectional selection',
-                          subtitle: settings.omnidirectionalSelection
-                              ? 'Drag-selection follows movement in every direction'
-                              : 'Off · long-press selects only the touched item',
-                          value: settings.omnidirectionalSelection,
-                          onChanged: ctrl.setOmnidirectionalSelection,
-                        ),
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.screen_lock_portrait_rounded,
-                          title: 'Portrait mode lock',
-                          subtitle: settings.portraitModeLock
-                              ? 'On · stay in portrait mode'
-                              : 'Off · follow system auto-rotate',
-                          value: settings.portraitModeLock,
-                          onChanged: ctrl.setPortraitModeLock,
-                        ),
-                      ]),
-                    ),
+                      _ChevronSettingsRow(
+                        palette: palette,
+                        icon: Icons.slideshow_rounded,
+                        title: 'Slideshow',
+                        subtitle:
+                            '${settings.slideshowIntervalSeconds}s · ${settings.slideshowTransition == SlideshowTransition.none ? 'Cut' : settings.slideshowTransition.name}${settings.slideshowShuffle ? ' · Shuffle' : ''}${settings.slideshowLoop ? ' · Loop' : ''}',
+                        onTap: () => _showSlideshowSettingsSheet(ctrl, palette),
+                      ),
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.open_with_rounded,
+                        title: 'Omnidirectional selection',
+                        subtitle: settings.omnidirectionalSelection
+                            ? 'Drag-selection follows movement in every direction'
+                            : 'Off · long-press selects only the touched item',
+                        value: settings.omnidirectionalSelection,
+                        onChanged: ctrl.setOmnidirectionalSelection,
+                      ),
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.screen_lock_portrait_rounded,
+                        title: 'Portrait mode lock',
+                        subtitle: settings.portraitModeLock
+                            ? 'On · stay in portrait mode'
+                            : 'Off · follow system auto-rotate',
+                        value: settings.portraitModeLock,
+                        onChanged: ctrl.setPortraitModeLock,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -492,7 +469,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       clipBehavior: Clip.antiAlias,
       isScrollControlled: true,
       useSafeArea: true,
@@ -528,38 +505,28 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Material(
-                    color: palette.elevated,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      side: BorderSide(
-                        color: palette.divider.withValues(alpha: 0.8),
-                        width: 0.6,
+                  _SettingsGroupCard(
+                    palette: palette,
+                    children: [
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.play_circle_outline_rounded,
+                        title: 'Auto-Play Videos',
+                        subtitle:
+                            'Start playback automatically when opening videos',
+                        value: settings.autoPlayVideos,
+                        onChanged: ctrl.setAutoPlayVideos,
                       ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: _withDividers(palette, [
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.play_circle_outline_rounded,
-                          title: 'Auto-Play Videos',
-                          subtitle:
-                              'Start playback automatically when opening videos',
-                          value: settings.autoPlayVideos,
-                          onChanged: ctrl.setAutoPlayVideos,
-                        ),
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.volume_off_outlined,
-                          title: 'Start Videos Muted',
-                          subtitle: settings.startVideosMuted
-                              ? 'Videos start muted by default'
-                              : 'Videos open with sound on',
-                          value: settings.startVideosMuted,
-                          onChanged: ctrl.setStartVideosMuted,
-                        ),
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.volume_off_outlined,
+                        title: 'Start Videos Muted',
+                        subtitle: settings.startVideosMuted
+                            ? 'Videos start muted by default'
+                            : 'Videos open with sound on',
+                        value: settings.startVideosMuted,
+                        onChanged: ctrl.setStartVideosMuted,
+                      ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                           child: Column(
@@ -610,15 +577,35 @@ class _SettingsScreenState extends State<SettingsScreen>
                                       );
                                     },
                                   ),
-                                  SizedBox(
-                                    width: 32,
-                                    child: Text(
-                                      '${settings.videoSkipSeconds}s',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: palette.textPrimary,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w800,
+                                  Material(
+                                    color: palette.pill,
+                                    borderRadius: BorderRadius.circular(10),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      onTap: () => _showExactIntSettingDialog(
+                                        context: context,
+                                        palette: palette,
+                                        title: 'Video Skip Interval (seconds)',
+                                        initial: settings.videoSkipSeconds,
+                                        min: 1,
+                                        max: 10,
+                                        suffix: 's',
+                                        onApply: ctrl.setVideoSkipSeconds,
+                                      ),
+                                      child: SizedBox(
+                                        width: 40,
+                                        height: 28,
+                                        child: Center(
+                                          child: Text(
+                                            '${settings.videoSkipSeconds}s',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: palette.textPrimary,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -655,8 +642,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                           value: settings.gestureZoneHeight,
                           onChanged: ctrl.setGestureZoneHeight,
                         ),
-                      ]),
-                    ),
+                    ],
                   ),
                 ],
               ),
@@ -673,7 +659,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       clipBehavior: Clip.antiAlias,
       isScrollControlled: true,
       useSafeArea: true,
@@ -709,64 +695,53 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  Material(
-                    color: palette.elevated,
-                    clipBehavior: Clip.antiAlias,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(22),
-                      side: BorderSide(
-                        color: palette.divider.withValues(alpha: 0.8),
-                        width: 0.6,
+                  _SettingsGroupCard(
+                    palette: palette,
+                    children: [
+                      _ChevronSettingsRow(
+                        palette: palette,
+                        icon: Icons.timer_outlined,
+                        title: 'Default Slide Duration',
+                        subtitle:
+                            '${settings.slideshowIntervalSeconds}s per slide',
+                        onTap: () => showSlideshowSetupSheet(
+                          context: context,
+                          controller: ctrl,
+                          palette: palette,
+                        ),
                       ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: _withDividers(palette, [
-                        _ChevronSettingsRow(
+                      _ChevronSettingsRow(
+                        palette: palette,
+                        icon: Icons.compare_arrows_rounded,
+                        title: 'Transition Style',
+                        subtitle:
+                            settings.slideshowTransition ==
+                                SlideshowTransition.none
+                            ? 'None (Cut)'
+                            : settings.slideshowTransition.name,
+                        onTap: () => showSlideshowSetupSheet(
+                          context: context,
+                          controller: ctrl,
                           palette: palette,
-                          icon: Icons.timer_outlined,
-                          title: 'Default Slide Duration',
-                          subtitle:
-                              '${settings.slideshowIntervalSeconds}s per slide',
-                          onTap: () => showSlideshowSetupSheet(
-                            context: context,
-                            controller: ctrl,
-                            palette: palette,
-                          ),
                         ),
-                        _ChevronSettingsRow(
-                          palette: palette,
-                          icon: Icons.compare_arrows_rounded,
-                          title: 'Transition Style',
-                          subtitle:
-                              settings.slideshowTransition ==
-                                  SlideshowTransition.none
-                              ? 'None (Cut)'
-                              : settings.slideshowTransition.name,
-                          onTap: () => showSlideshowSetupSheet(
-                            context: context,
-                            controller: ctrl,
-                            palette: palette,
-                          ),
-                        ),
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.shuffle_rounded,
-                          title: 'Shuffle by Default',
-                          subtitle: 'Randomize slideshow order when started',
-                          value: settings.slideshowShuffle,
-                          onChanged: ctrl.setSlideshowShuffle,
-                        ),
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.repeat_rounded,
-                          title: 'Loop Slideshow',
-                          subtitle: 'Continue from the first item after the last',
-                          value: settings.slideshowLoop,
-                          onChanged: ctrl.setSlideshowLoop,
-                        ),
-                      ]),
-                    ),
+                      ),
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.shuffle_rounded,
+                        title: 'Shuffle by Default',
+                        subtitle: 'Randomize slideshow order when started',
+                        value: settings.slideshowShuffle,
+                        onChanged: ctrl.setSlideshowShuffle,
+                      ),
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.repeat_rounded,
+                        title: 'Loop Slideshow',
+                        subtitle: 'Continue from the first item after the last',
+                        value: settings.slideshowLoop,
+                        onChanged: ctrl.setSlideshowLoop,
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -783,7 +758,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetCtx) => ListenableBuilder(
@@ -806,30 +781,19 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   const SizedBox(height: 12),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: palette.elevated,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: palette.border.withValues(alpha: 0.7),
-                        width: 0.8,
+                  _SettingsGroupCard(
+                    palette: palette,
+                    children: [
+                      _SwitchSettingsRow(
+                        palette: palette,
+                        icon: Icons.delete_sweep_outlined,
+                        title: 'Delete instantly',
+                        subtitle: settings.deleteInstantly
+                            ? 'Delete items and folders immediately without asking'
+                            : 'Ask for confirmation before deleting',
+                        value: settings.deleteInstantly,
+                        onChanged: ctrl.setDeleteInstantly,
                       ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _SwitchSettingsRow(
-                          palette: palette,
-                          icon: Icons.delete_sweep_outlined,
-                          title: 'Delete instantly',
-                          subtitle: settings.deleteInstantly
-                              ? 'Delete items and folders immediately without asking'
-                              : 'Ask for confirmation before deleting',
-                          value: settings.deleteInstantly,
-                          onChanged: ctrl.setDeleteInstantly,
-                        ),
-                        Divider(height: 1, color: palette.divider),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                           child: Column(
@@ -883,7 +847,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                             ],
                           ),
                         ),
-                        Divider(height: 1, color: palette.divider),
+                        SizedBox(
+                          height: 3,
+                          width: double.infinity,
+                          child: ColoredBox(color: palette.background),
+                        ),
                         _ActionPillSettingsRow(
                           palette: palette,
                           icon: Icons.cleaning_services_outlined,
@@ -899,8 +867,7 @@ class _SettingsScreenState extends State<SettingsScreen>
                             }
                           },
                         ),
-                      ],
-                    ),
+                    ],
                   ),
                 ],
               ),
@@ -917,7 +884,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   ) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (sheetCtx) => ListenableBuilder(
@@ -926,10 +893,248 @@ class _SettingsScreenState extends State<SettingsScreen>
           final settings = ctrl.settings;
           final options = <String>[
             'System Default',
+            'Monospace',
             ...ctrl.importedFonts.map((font) => 'Custom: ${font['name']}'),
           ];
+          final activeDisplay = settings.displayFont ?? settings.appFont;
+          final activeBody = settings.bodyFont ?? settings.appFont;
+          final displayFamily = SolariumTheme.fontFamilyFor(activeDisplay);
+          final bodyFamily = SolariumTheme.fontFamilyFor(activeBody);
+
+          Widget buildSlotCard({
+            required String label,
+            required String activeFont,
+            required bool isDisplay,
+          }) {
+            final isCustom = activeFont.startsWith('Custom: ');
+            final activeLabel = isCustom
+                ? activeFont.substring('Custom: '.length)
+                : activeFont;
+            final activeFamily = SolariumTheme.fontFamilyFor(activeFont);
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: palette.card,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(20),
+                      bottom: Radius.circular(6),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                color: palette.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              foregroundColor: palette.accentSoftText,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                            ),
+                            onPressed: () async {
+                              final ok = await ctrl
+                                  .pickAndApplyCustomFontForSlot(
+                                    isDisplay: isDisplay,
+                                  );
+                              if (!mounted) return;
+                              _showSnack(
+                                ok
+                                    ? 'Updated $label'
+                                    : 'No valid .ttf / .otf font selected',
+                              );
+                            },
+                            icon: const Icon(
+                              Icons.file_upload_outlined,
+                              size: 16,
+                            ),
+                            label: const Text(
+                              'Pick .ttf/.otf',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Column(
+                        children: [
+                          for (var i = 0; i < options.length; i += 2) ...[
+                            if (i > 0) const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _FontOptionTile(
+                                    label: options[i].startsWith('Custom: ')
+                                        ? options[i].substring(
+                                            'Custom: '.length,
+                                          )
+                                        : options[i],
+                                    fontFamily: SolariumTheme.fontFamilyFor(
+                                      options[i],
+                                    ),
+                                    selected: activeFont == options[i],
+                                    palette: palette,
+                                    onTap: () {
+                                      if (isDisplay) {
+                                        ctrl.setDisplayFont(options[i]);
+                                      } else {
+                                        ctrl.setBodyFont(options[i]);
+                                      }
+                                    },
+                                    onDelete: options[i].startsWith('Custom: ')
+                                        ? () async {
+                                            final fontName = options[i]
+                                                .substring('Custom: '.length);
+                                            final deleted = await ctrl
+                                                .deleteImportedFont(fontName);
+                                            if (!mounted) return;
+                                            if (deleted) {
+                                              _showSnack('Removed $fontName');
+                                            }
+                                          }
+                                        : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: i + 1 < options.length
+                                      ? _FontOptionTile(
+                                          label:
+                                              options[i + 1].startsWith(
+                                                'Custom: ',
+                                              )
+                                              ? options[i + 1].substring(
+                                                  'Custom: '.length,
+                                                )
+                                              : options[i + 1],
+                                          fontFamily:
+                                              SolariumTheme.fontFamilyFor(
+                                                options[i + 1],
+                                              ),
+                                          selected:
+                                              activeFont == options[i + 1],
+                                          palette: palette,
+                                          onTap: () {
+                                            if (isDisplay) {
+                                              ctrl.setDisplayFont(
+                                                options[i + 1],
+                                              );
+                                            } else {
+                                              ctrl.setBodyFont(options[i + 1]);
+                                            }
+                                          },
+                                          onDelete:
+                                              options[i + 1].startsWith(
+                                                'Custom: ',
+                                              )
+                                              ? () async {
+                                                  final fontName =
+                                                      options[i + 1].substring(
+                                                        'Custom: '.length,
+                                                      );
+                                                  final deleted = await ctrl
+                                                      .deleteImportedFont(
+                                                        fontName,
+                                                      );
+                                                  if (!mounted) return;
+                                                  if (deleted) {
+                                                    _showSnack(
+                                                      'Removed $fontName',
+                                                    );
+                                                  }
+                                                }
+                                              : null,
+                                        )
+                                      : const SizedBox(height: 42),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 3),
+                // Registered active selection status strip directly beneath card.
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.card,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(6),
+                      bottom: Radius.circular(20),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 16,
+                        color: palette.accentSoftText,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Active: $activeLabel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: activeFamily,
+                            color: palette.textPrimary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.pill,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          isCustom ? 'Custom' : 'Built-in',
+                          style: TextStyle(
+                            color: palette.textSecondary,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          }
+
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -944,139 +1149,50 @@ class _SettingsScreenState extends State<SettingsScreen>
                     ),
                   ),
                   const SizedBox(height: 12),
+                  // Live dual preview card (flat solid opaque surface)
                   Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: palette.elevated,
+                      color: palette.card,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: palette.border.withValues(alpha: 0.7),
-                        width: 0.8,
-                      ),
                     ),
-                    clipBehavior: Clip.antiAlias,
                     child: Column(
-                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        for (var i = 0; i < options.length; i++) ...[
-                          ListTile(
-                            leading: Icon(
-                              Icons.font_download_outlined,
-                              color: palette.accentSoftText,
-                            ),
-                            title: Text(
-                              options[i],
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (settings.appFont == options[i])
-                                  Icon(
-                                    Icons.check_rounded,
-                                    color: palette.accentSoftText,
-                                  ),
-                                if (i > 0 &&
-                                    ctrl.importedFonts[i - 1]['name'] !=
-                                        null) ...[
-                                  if (settings.appFont == options[i])
-                                    const SizedBox(width: 4),
-                                  IconButton(
-                                    tooltip: SolariumStrings.tx('Delete font'),
-                                    icon: Icon(
-                                      Icons.delete_outline_rounded,
-                                      color: palette.textSecondary,
-                                      size: 20,
-                                    ),
-                                    onPressed: () async {
-                                      final fontName =
-                                          ctrl.importedFonts[i - 1]['name']!;
-                                      final deleted = await ctrl
-                                          .deleteImportedFont(fontName);
-                                      if (!mounted) return;
-                                      if (deleted) {
-                                        _showSnack('Removed $fontName');
-                                      }
-                                    },
-                                  ),
-                                ],
-                              ],
-                            ),
-                            onTap: () {
-                              ctrl.setAppFont(options[i]);
-                              Navigator.pop(sheetCtx);
-                            },
+                        Text(
+                          '12,480 · Title Card Preview',
+                          style: TextStyle(
+                            fontFamily: displayFamily,
+                            color: palette.textPrimary,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
                           ),
-                          if (i < options.length - 1)
-                            Divider(height: 1, color: palette.divider),
-                        ],
-                        Divider(height: 1, color: palette.divider),
-                        ListTile(
-                          leading: Icon(
-                            Icons.file_upload_outlined,
-                            color: palette.accentSoftText,
-                          ),
-                          title: Text(
-                            SolariumStrings.tx('Upload custom font'),
-                            style: TextStyle(
-                              color: palette.textPrimary,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          subtitle: Text(
-                            settings.customFontName == null
-                                ? 'Choose a .ttf or .otf file for the whole app'
-                                : 'Active: ${settings.customFontName}',
-                            style: TextStyle(
-                              color: palette.textSecondary,
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          onTap: () async {
-                            final loaded = await ctrl.pickAndApplyCustomFont();
-                            if (!mounted) return;
-                            _showSnack(
-                              loaded
-                                  ? 'Custom font applied across the app'
-                                  : 'No valid font was selected',
-                            );
-                          },
                         ),
-                        if (settings.customFontName != null) ...[
-                          Divider(height: 1, color: palette.divider),
-                          ListTile(
-                            leading: Icon(
-                              Icons.refresh_rounded,
-                              color: palette.accentSoftText,
-                            ),
-                            title: Text(
-                              SolariumStrings.tx('Reset typography'),
-                              style: TextStyle(
-                                color: palette.textPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            subtitle: Text(
-                              SolariumStrings.tx(
-                                'Return every screen to the system font',
-                              ),
-                              style: TextStyle(
-                                color: palette.textSecondary,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            onTap: () {
-                              ctrl.resetToSystemFont();
-                              Navigator.pop(sheetCtx);
-                            },
+                        const SizedBox(height: 4),
+                        Text(
+                          'Normal body text, descriptions, labels & settings rows.',
+                          style: TextStyle(
+                            fontFamily: bodyFamily,
+                            color: palette.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
                           ),
-                        ],
+                        ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 14),
+                  buildSlotCard(
+                    label: 'Title Card / Display font',
+                    activeFont: activeDisplay,
+                    isDisplay: true,
+                  ),
+                  const SizedBox(height: 14),
+                  buildSlotCard(
+                    label: 'Body / Normal text font',
+                    activeFont: activeBody,
+                    isDisplay: false,
                   ),
                 ],
               ),
@@ -1096,7 +1212,7 @@ class _SettingsScreenState extends State<SettingsScreen>
   }) async {
     await showModalBottomSheet<void>(
       context: context,
-      backgroundColor: palette.menuSurface,
+      backgroundColor: palette.background,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (context) => SafeArea(
@@ -1119,22 +1235,30 @@ class _SettingsScreenState extends State<SettingsScreen>
                   ),
                 ),
                 const SizedBox(height: 12),
-                Container(
-                  decoration: BoxDecoration(
-                    color: palette.elevated,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: palette.border.withValues(alpha: 0.7),
-                      width: 0.8,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < options.length; i++) ...[
-                        if (i > 0) Divider(height: 1, color: palette.divider),
-                        ListTile(
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var i = 0; i < options.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 3),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: palette.card,
+                          borderRadius: options.length == 1
+                              ? BorderRadius.circular(24)
+                              : (i == 0
+                                    ? const BorderRadius.vertical(
+                                        top: Radius.circular(24),
+                                        bottom: Radius.circular(6),
+                                      )
+                                    : (i == options.length - 1
+                                          ? const BorderRadius.vertical(
+                                              top: Radius.circular(6),
+                                              bottom: Radius.circular(24),
+                                            )
+                                          : BorderRadius.circular(6))),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: ListTile(
                           title: Text(
                             options[i],
                             style: TextStyle(
@@ -1156,9 +1280,9 @@ class _SettingsScreenState extends State<SettingsScreen>
                             Navigator.pop(context);
                           },
                         ),
-                      ],
+                      ),
                     ],
-                  ),
+                  ],
                 ),
               ],
             ),
@@ -1353,14 +1477,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                                     color: Colors.white,
                                     width: 2.5,
                                   ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.4,
-                                      ),
-                                      blurRadius: 6,
-                                    ),
-                                  ],
                                 ),
                               ),
                             ),
@@ -1422,14 +1538,6 @@ class _SettingsScreenState extends State<SettingsScreen>
                                     color: Colors.white,
                                     width: 2.5,
                                   ),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.4,
-                                      ),
-                                      blurRadius: 6,
-                                    ),
-                                  ],
                                 ),
                               ),
                             ),
@@ -2645,10 +2753,11 @@ class _SettingsScreenState extends State<SettingsScreen>
                       decoration: BoxDecoration(
                         color: palette.pill,
                         borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: palette.border),
                       ),
                       child: TextField(
                         controller: _searchController,
+                        textAlign: TextAlign.start,
+                        textAlignVertical: TextAlignVertical.center,
                         onChanged: (v) => setState(() => _searchQuery = v),
                         style: TextStyle(
                           color: palette.textPrimary,
@@ -2657,11 +2766,18 @@ class _SettingsScreenState extends State<SettingsScreen>
                         ),
                         decoration: InputDecoration(
                           hintText: SolariumStrings.tx('Search all settings...'),
-                          hintStyle: TextStyle(color: palette.textSecondary),
+                          hintStyle: TextStyle(
+                            color: palette.textSecondary,
+                            fontWeight: FontWeight.w500,
+                          ),
                           prefixIcon: Icon(
                             Icons.search_rounded,
                             color: palette.textSecondary,
                             size: 20,
+                          ),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 44,
+                            minHeight: 44,
                           ),
                           suffixIcon: _searchQuery.isNotEmpty
                               ? IconButton(
@@ -2676,10 +2792,16 @@ class _SettingsScreenState extends State<SettingsScreen>
                                   },
                                 )
                               : null,
-                          border: InputBorder.none,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 10,
+                          suffixIconConstraints: const BoxConstraints(
+                            minWidth: 44,
+                            minHeight: 44,
                           ),
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.only(right: 16),
                         ),
                       ),
                     ),
@@ -3152,15 +3274,19 @@ class _NavigationOrderCardState extends State<_NavigationOrderCard> {
                   _tapTokens[tab] = (_tapTokens[tab] ?? 0) + 1;
                 });
               },
-              leading: SizedBox(
-                width: 32,
-                height: 32,
+              leading: Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: widget.palette.accentPill,
+                  shape: BoxShape.circle,
+                ),
                 child: Center(
                   child: AnimatedNavIcon(
                     kind: _motionKind(tab),
                     icon: _icon(tab),
-                    color: widget.palette.accentSoftText,
-                    size: 21,
+                    color: widget.palette.accentPillText,
+                    size: 18,
                     isActive: true,
                     animationToken: _tapTokens[tab] ?? 0,
                   ),
@@ -3215,18 +3341,105 @@ class _SettingsGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.card,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: palette.divider.withValues(alpha: 0.7),
-          width: 0.6,
-        ),
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final dur = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
+    // Strip legacy divider widgets so each row becomes its own segmented card
+    // with tight 3px separation matching Material You expressive groups.
+    final rows = children.where((w) => w is! _CardDivider).toList();
+    if (rows.isEmpty) return const SizedBox.shrink();
+
+    return AnimatedSize(
+      duration: dur,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < rows.length; i++) ...[
+            if (i > 0) const SizedBox(height: 3),
+            _SegmentedGroupRow(
+              palette: palette,
+              radius: _radiusForIndex(i, rows.length),
+              duration: dur,
+              reduceMotion: reduceMotion,
+              child: rows[i],
+            ),
+          ],
+        ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+
+  static BorderRadius _radiusForIndex(int index, int count) {
+    if (count == 1) return BorderRadius.circular(24);
+    if (index == 0) {
+      return const BorderRadius.vertical(
+        top: Radius.circular(24),
+        bottom: Radius.circular(6),
+      );
+    }
+    if (index == count - 1) {
+      return const BorderRadius.vertical(
+        top: Radius.circular(6),
+        bottom: Radius.circular(24),
+      );
+    }
+    return BorderRadius.circular(6);
+  }
+}
+
+class _SegmentedGroupRow extends StatefulWidget {
+  const _SegmentedGroupRow({
+    required this.palette,
+    required this.radius,
+    required this.duration,
+    required this.reduceMotion,
+    required this.child,
+  });
+
+  final SolariumPalette palette;
+  final BorderRadius radius;
+  final Duration duration;
+  final bool reduceMotion;
+  final Widget child;
+
+  @override
+  State<_SegmentedGroupRow> createState() => _SegmentedGroupRowState();
+}
+
+class _SegmentedGroupRowState extends State<_SegmentedGroupRow> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (widget.reduceMotion) return;
+    if (mounted && _pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Strictly motion/container only: never redeclare MaterialTheme,
+    // DefaultTextStyle, or fontFamily here so custom font slots stay intact.
+    return Listener(
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.985 : 1.0,
+        duration: widget.reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 140),
+        curve: Curves.easeOutBack,
+        child: AnimatedContainer(
+          duration: widget.duration,
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            color: widget.palette.card,
+            borderRadius: widget.radius,
+          ),
+          child: ClipRRect(borderRadius: widget.radius, child: widget.child),
+        ),
       ),
     );
   }
@@ -3254,12 +3467,16 @@ class _SettingsIconBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
       width: 40,
       height: 40,
       decoration: BoxDecoration(
         color: palette.accentPill,
-        borderRadius: BorderRadius.circular(12),
+        shape: BoxShape.circle,
       ),
       child: icon == Icons.auto_awesome_outlined
           ? Center(
@@ -3341,6 +3558,112 @@ class _ChevronSettingsRow extends StatelessWidget {
   }
 }
 
+Future<void> _showExactIntSettingDialog({
+  required BuildContext context,
+  required SolariumPalette palette,
+  required String title,
+  required int initial,
+  required int min,
+  required int max,
+  required ValueChanged<int> onApply,
+  String suffix = '',
+}) async {
+  final controller = TextEditingController(text: '$initial');
+  String? error;
+  await showDialog<void>(
+    context: context,
+    builder: (dialogCtx) => StatefulBuilder(
+      builder: (dialogCtx, setDialogState) => AlertDialog(
+        backgroundColor: palette.card,
+        title: Text(
+          SolariumStrings.tx(title),
+          style: TextStyle(
+            color: palette.textPrimary,
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: palette.pill,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              alignment: Alignment.center,
+              child: TextField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                textAlignVertical: TextAlignVertical.center,
+                style: TextStyle(
+                  color: palette.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+                decoration: InputDecoration(
+                  hintText: '$min–$max$suffix',
+                  hintStyle: TextStyle(color: palette.textSecondary),
+                  suffixText: suffix.isEmpty ? null : suffix,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  isDense: true,
+                ),
+                onChanged: (_) {
+                  if (error != null) setDialogState(() => error = null);
+                },
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              error ?? 'Enter a value between $min and $max$suffix',
+              style: TextStyle(
+                color: error != null ? palette.error : palette.textSecondary,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: Text(
+              SolariumStrings.tr('cancel'),
+              style: TextStyle(color: palette.textSecondary),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: palette.accentPill,
+              foregroundColor: palette.accentPillText,
+            ),
+            onPressed: () {
+              final parsed = int.tryParse(controller.text.trim());
+              if (parsed == null || parsed < min || parsed > max) {
+                setDialogState(
+                  () => error = 'Must be between $min and $max$suffix',
+                );
+                return;
+              }
+              HapticFeedback.selectionClick();
+              onApply(parsed);
+              Navigator.pop(dialogCtx);
+            },
+            child: Text(SolariumStrings.tx('Apply')),
+          ),
+        ],
+      ),
+    ),
+  );
+  controller.dispose();
+}
+
 class _GestureZoneWidthSettingsRow extends StatelessWidget {
   const _GestureZoneWidthSettingsRow({
     required this.palette,
@@ -3388,6 +3711,37 @@ class _GestureZoneWidthSettingsRow extends StatelessWidget {
                       ),
                     ),
                   ],
+                ),
+              ),
+              Material(
+                color: palette.pill,
+                borderRadius: BorderRadius.circular(99),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _showExactIntSettingDialog(
+                    context: context,
+                    palette: palette,
+                    title: 'Gesture Zone Width (%)',
+                    initial: percent,
+                    min: 10,
+                    max: 40,
+                    suffix: '%',
+                    onApply: (v) => onChanged(v / 100.0),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: Text(
+                      '$percent%',
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -3477,12 +3831,35 @@ class _GestureZoneHeightSettingsRow extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                '$percent% active height',
-                style: TextStyle(
-                  color: palette.textSecondary,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
+              Material(
+                color: palette.pill,
+                borderRadius: BorderRadius.circular(99),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => _showExactIntSettingDialog(
+                    context: context,
+                    palette: palette,
+                    title: 'Gesture Zone Height (%)',
+                    initial: percent,
+                    min: 20,
+                    max: 90,
+                    suffix: '%',
+                    onApply: (v) => onChanged(v / 100.0),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    child: Text(
+                      '$percent%',
+                      style: TextStyle(
+                        color: palette.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -3511,7 +3888,7 @@ class _GestureZoneHeightSettingsRow extends StatelessWidget {
                 widthFactor: 1,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: palette.accent.withValues(alpha: 0.55),
+                    color: palette.accent,
                     borderRadius: BorderRadius.circular(5),
                   ),
                 ),
@@ -3543,65 +3920,74 @@ class _SwitchSettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      type: MaterialType.transparency,
-      clipBehavior: Clip.hardEdge,
-      child: InkWell(
-      onTap: () {
-        HapticFeedback.selectionClick();
-        onChanged(!value);
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            _SettingsIconBox(icon: icon, palette: palette),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    SolariumStrings.tx(title),
-                    style: TextStyle(
-                      color: palette.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedContainer(
+      duration: reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      color: value ? palette.elevated : Colors.transparent,
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.hardEdge,
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.selectionClick();
+            onChanged(!value);
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                _SettingsIconBox(icon: icon, palette: palette),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        SolariumStrings.tx(title),
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        SolariumStrings.tx(subtitle),
+                        style: TextStyle(
+                          color: palette.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    SolariumStrings.tx(subtitle),
-                    style: TextStyle(
-                      color: palette.textSecondary,
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                    ),
+                ),
+                const SizedBox(width: 10),
+                Switch(
+                  value: value,
+                  onChanged: (next) {
+                    HapticFeedback.selectionClick();
+                    onChanged(next);
+                  },
+                  activeThumbColor: Colors.white,
+                  activeTrackColor: palette.switchActiveTrack,
+                  inactiveThumbColor: palette.textSecondary,
+                  inactiveTrackColor: palette.elevated,
+                  trackOutlineColor: WidgetStateProperty.resolveWith(
+                    (states) => states.contains(WidgetState.selected)
+                        ? Colors.transparent
+                        : palette.border,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(width: 10),
-            Switch(
-              value: value,
-              onChanged: (next) {
-                HapticFeedback.selectionClick();
-                onChanged(next);
-              },
-              activeThumbColor: Colors.white,
-              activeTrackColor: palette.switchActiveTrack,
-              inactiveThumbColor: palette.textSecondary,
-              inactiveTrackColor: palette.elevated,
-              trackOutlineColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? Colors.transparent
-                    : palette.border,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
-    ));
+    );
   }
 }
 
@@ -3713,6 +4099,83 @@ class _StepperCircleButton extends StatelessWidget {
             icon,
             color: palette.accentPillText,
             size: 18,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FontOptionTile extends StatelessWidget {
+  const _FontOptionTile({
+    required this.label,
+    required this.fontFamily,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+    this.onDelete,
+  });
+
+  final String label;
+  final String? fontFamily;
+  final bool selected;
+  final SolariumPalette palette;
+  final VoidCallback onTap;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? palette.accentPill : palette.elevated,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: 42,
+          padding: EdgeInsets.only(left: 10, right: onDelete != null ? 4 : 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: fontFamily,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected
+                        ? palette.accentPillText
+                        : palette.textPrimary,
+                  ),
+                ),
+              ),
+              if (selected)
+                Padding(
+                  padding: EdgeInsets.only(right: onDelete != null ? 2 : 0),
+                  child: Icon(
+                    Icons.check_rounded,
+                    size: 16,
+                    color: palette.accentPillText,
+                  ),
+                ),
+              if (onDelete != null)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onDelete,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 14,
+                      color: selected
+                          ? palette.accentPillText
+                          : palette.textSecondary,
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ),

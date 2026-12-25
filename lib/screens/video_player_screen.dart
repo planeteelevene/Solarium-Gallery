@@ -704,13 +704,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
   }
 
   Future<void> _enableDynamicRotation() async {
+    // Opt-in explicit user toggle only: switch to landscape rather than
+    // enabling sensor-based auto-rotation, and restore portrait on exit.
     await SystemChrome.setPreferredOrientations(const [
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.portraitDown,
       DeviceOrientation.landscapeLeft,
       DeviceOrientation.landscapeRight,
     ]);
-    await _setNativeOrientation('full_sensor');
+    await _setNativeOrientation('landscape_left');
   }
 
   Future<void> _lockCurrentOrientation() async {
@@ -734,13 +734,13 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
     final lock = !_rotationLocked;
     setState(() => _rotationLocked = lock);
     _hudIcon.value = lock
-        ? Icons.screen_lock_rotation_rounded
+        ? Icons.screen_lock_portrait_rounded
         : Icons.screen_rotation_rounded;
-    _hudLabel.value = lock ? 'Rotation locked' : 'Auto-rotate';
+    _hudLabel.value = lock ? 'Portrait' : 'Landscape';
     _showHud.value = true;
     _scheduleHudDismiss();
     if (lock) {
-      await _lockCurrentOrientation();
+      await _restoreAppOrientation();
     } else {
       await _enableDynamicRotation();
     }
@@ -1494,10 +1494,6 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                 decoration: BoxDecoration(
                   color: palette.elevated,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: palette.border.withValues(alpha: 0.7),
-                    width: 0.8,
-                  ),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Column(
@@ -1538,7 +1534,10 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen>
                         ),
                       ),
                       if (i < rows.length - 1)
-                        Divider(height: 1, color: palette.divider),
+                        SizedBox(
+                          height: 3,
+                          child: ColoredBox(color: palette.background),
+                        ),
                     ],
                   ],
                 ),
@@ -2362,7 +2361,7 @@ class _VideoCircleButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onPointerDown: (_) => HapticFeedback.selectionClick(),
       child: Material(
-        color: Colors.white.withValues(alpha: 0.14),
+        color: const Color(0xFF1C1C20),
         shape: const CircleBorder(),
         child: InkWell(
           customBorder: const CircleBorder(),

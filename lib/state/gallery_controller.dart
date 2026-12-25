@@ -697,6 +697,8 @@ class GalleryController extends ChangeNotifier {
   }
 
   bool get showNavigationHint => _showNavigationHint;
+  int _typographyRevision = 0;
+  int get typographyRevision => _typographyRevision;
   List<MediaItem> get trashItems => List.unmodifiable(_trashItems);
   List<TrashAlbumGroup> get trashAlbumGroups =>
       List.unmodifiable(_trashAlbumGroups);
@@ -1431,7 +1433,7 @@ class GalleryController extends ChangeNotifier {
           });
           processed++;
           if (processed % 500 == 0) {
-            await Future<void>.delayed(Duration.zero);
+            await Future<void>.delayed(const Duration(milliseconds: 16));
             if (_isDisposed || generation != _exploreGeneration) return;
           }
         }
@@ -1588,10 +1590,13 @@ class GalleryController extends ChangeNotifier {
         album.relativePath,
         cached?.title,
       ], persist: false);
-      final preserveItems =
-          cached != null &&
-          cached.items.isNotEmpty &&
-          cached.displayItemCount == album.displayItemCount;
+      // Never wipe already-loaded in-memory album items back to [] just
+      // because the album count changed by 1+ items during a background refresh.
+      // Instead keep cached items visible and mark pagination dirty so page 0
+      // reconciles silently without an empty flash.
+      final countUnchanged =
+          cached != null && cached.displayItemCount == album.displayItemCount;
+      final preserveItems = cached != null && cached.items.isNotEmpty;
       final savedCover = isLocked && savedCoverId != null
           ? (cached?.customCover ??
                 _lockedCoverItems[savedCoverId] ??
@@ -1624,8 +1629,12 @@ class GalleryController extends ChangeNotifier {
               ? customTitle
               : null,
           items: effectiveItems,
-          hasLoadedAllItems: preserveItems ? cached.hasLoadedAllItems : null,
-          nextPageToLoad: preserveItems ? cached.nextPageToLoad : null,
+          hasLoadedAllItems: (preserveItems && countUnchanged)
+              ? cached.hasLoadedAllItems
+              : false,
+          nextPageToLoad: (preserveItems && countUnchanged)
+              ? cached.nextPageToLoad
+              : 0,
           isHidden: hidden,
           isExcluded: excluded,
           isPinned: pinnedIds.contains(album.id),
@@ -1669,6 +1678,11 @@ class GalleryController extends ChangeNotifier {
       _albumFilter = AlbumFilter.all;
     }
     if (albumMetadataChanged) notifyListeners();
+    if (_focusedAlbumId != null) {
+      // If the user opened an album during cold start before pathEntity
+      // arrived from MediaStore, wake its load immediately (no scroll needed).
+      unawaited(ensureAlbumItemsLoaded(_focusedAlbumId!, loadAllPages: true));
+    }
     if (fetchedAlbums.isNotEmpty && _permissions.hasMediaAccess) {
       unawaited(_hydrateAndVerifyLockedCovers());
     }
@@ -1927,13 +1941,16 @@ class GalleryController extends ChangeNotifier {
         }
 
         if (current.items.isNotEmpty) {
-          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await Future<void>.delayed(const Duration(milliseconds: 16));
         }
         final page = current.nextPageToLoad;
+        // Always load a fast viewport-sized first page so the album paints
+        // immediately, then stream remaining pages in the background.
+        final pageSize = page == 0 ? 60 : 120;
         final fetched = await _mediaService.fetchAlbumMedia(
           current,
           page: page,
-          pageSize: loadAllPages && page == 0 ? current.displayItemCount : 60,
+          pageSize: pageSize,
         );
 
         final latest = findAlbumById(albumId);
@@ -1967,9 +1984,15 @@ class GalleryController extends ChangeNotifier {
           }
           return updated;
         }).toList();
+        final fetchedIds = <String>{for (final m in withHiddenState) m.id};
         final merged = page == 0 && latest.items.isEmpty
             ? withHiddenState
-            : [...latest.items, ...withHiddenState];
+            : (page == 0
+                  ? [
+                      ...withHiddenState,
+                      ...latest.items.where((m) => !fetchedIds.contains(m.id)),
+                    ]
+                  : [...latest.items, ...withHiddenState]);
         final isDone =
             fetched.isEmpty ||
             (page > 0 && uniqueNew.isEmpty) ||
@@ -2024,7 +2047,7 @@ class GalleryController extends ChangeNotifier {
         if (!loadAllPages) {
           break;
         }
-        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(const Duration(milliseconds: 16));
       }
     } finally {
       _loadingAlbumIds.remove(albumId);
@@ -4877,29 +4900,157 @@ class GalleryController extends ChangeNotifier {
 
   // Settings mutators
   void setThemeOption(AppThemeOption option) {
-    _settings = _settings.copyWith(themeOption: option);
+    final isAmoled = option == AppThemeOption.amoled;
+    _settings = _settings.copyWith(
+      themeOption: option,
+      amoledPitchBlack: isAmoled,
+    );
     if (_preferences != null) {
       unawaited(
         _preferences!.setString('settings.theme', option.name).then((_) {}),
+      );
+      unawaited(
+        _preferences!.setBool('settings.amoledPitchBlack', isAmoled).then((_) {}),
       );
     }
     notifyListeners();
   }
 
   void setAccentColor(Color color) {
-    _settings = _settings.copyWith(accentColor: color);
+    _settings = _settings.copyWith(
+      paletteSource: AppPaletteSource.preset,
+      materialYouDynamic: false,
+      accentColor: color,
+      clearCustomSpectrumColor: true,
+    );
+    _preferences?.setString('settings.paletteSource', AppPaletteSource.preset.name);
+    _preferences?.setBool('settings.materialYouDynamic', false);
     _preferences?.setInt('settings.accentColor', color.toARGB32());
+    _preferences?.remove('settings.customSpectrumColor');
+    notifyListeners();
+  }
+
+  void setCustomSpectrumColor(Color color) {
+    final argb = color.toARGB32();
+    final updatedSaved = <int>[
+      argb,
+      ..._settings.savedCustomPalettes.where((c) => c != argb),
+    ].take(6).toList();
+    _settings = _settings.copyWith(
+      paletteSource: AppPaletteSource.customHex,
+      materialYouDynamic: false,
+      accentColor: color,
+      customSpectrumColor: color,
+      savedCustomPalettes: updatedSaved,
+    );
+    _preferences?.setString(
+      'settings.paletteSource',
+      AppPaletteSource.customHex.name,
+    );
+    _preferences?.setBool('settings.materialYouDynamic', false);
+    _preferences?.setInt('settings.accentColor', argb);
+    _preferences?.setInt('settings.customSpectrumColor', argb);
+    _preferences?.setStringList(
+      'settings.savedCustomPalettes',
+      updatedSaved.map((c) => c.toString()).toList(),
+    );
+    notifyListeners();
+  }
+
+  void setColorFidelity(AppColorFidelity fidelity) {
+    _settings = _settings.copyWith(colorFidelity: fidelity);
+    _preferences?.setString('settings.colorFidelity', fidelity.name);
+    notifyListeners();
+  }
+
+  void setContrastOption(AppContrastOption option) {
+    _settings = _settings.copyWith(contrastOption: option);
+    _preferences?.setString('settings.contrastOption', option.name);
+    notifyListeners();
+  }
+
+  void setTypographyStyle(AppTypographyStyle style) {
+    _settings = _settings.copyWith(typographyStyle: style);
+    _preferences?.setString('settings.typographyStyle', style.name);
     notifyListeners();
   }
 
   void setAmoledPitchBlack(bool enabled) {
+    // Only toggles pure-black outer canvas; never alters paletteSource,
+    // Material You, or customHex.
     _settings = _settings.copyWith(amoledPitchBlack: enabled);
+    _preferences?.setBool('settings.amoledPitchBlack', enabled);
     notifyListeners();
   }
 
   void setMaterialYouDynamic(bool enabled) {
-    _settings = _settings.copyWith(materialYouDynamic: enabled);
+    final nextSource = enabled
+        ? AppPaletteSource.materialYou
+        : (_settings.customSpectrumColor != null
+              ? AppPaletteSource.customHex
+              : AppPaletteSource.preset);
+    _settings = _settings.copyWith(
+      materialYouDynamic: enabled,
+      paletteSource: nextSource,
+    );
+    _preferences?.setBool('settings.materialYouDynamic', enabled);
+    _preferences?.setString('settings.paletteSource', nextSource.name);
     notifyListeners();
+    if (enabled) {
+      unawaited(refreshDynamicPalette());
+    }
+  }
+
+  void setMaterialYouVariant(String variant) {
+    _settings = _settings.copyWith(
+      materialYouDynamic: true,
+      paletteSource: AppPaletteSource.materialYou,
+      materialYouVariant: variant,
+    );
+    _preferences?.setBool('settings.materialYouDynamic', true);
+    _preferences?.setString(
+      'settings.paletteSource',
+      AppPaletteSource.materialYou.name,
+    );
+    _preferences?.setString('settings.materialYouVariant', variant);
+    notifyListeners();
+    if (variant == 'wallpaper') {
+      unawaited(refreshDynamicPalette());
+    }
+  }
+
+  void setMaterialYouCustomSeed(Color color) {
+    final argb = color.toARGB32();
+    _settings = _settings.copyWith(
+      materialYouDynamic: true,
+      paletteSource: AppPaletteSource.materialYou,
+      materialYouVariant: 'custom_hex',
+      materialYouCustomSeed: color,
+    );
+    _preferences?.setBool('settings.materialYouDynamic', true);
+    _preferences?.setString(
+      'settings.paletteSource',
+      AppPaletteSource.materialYou.name,
+    );
+    _preferences?.setString('settings.materialYouVariant', 'custom_hex');
+    _preferences?.setInt('settings.materialYouCustomSeed', argb);
+    notifyListeners();
+  }
+
+  Future<void> refreshDynamicPalette() async {
+    try {
+      final raw = await const MethodChannel(
+        'solarium/device_storage',
+      ).invokeMethod<dynamic>('getDynamicPaletteColors');
+      if (raw is Map && raw['available'] == true) {
+        final accentInt = (raw['accent'] as num?)?.toInt();
+        if (accentInt != null) {
+          _settings = _settings.copyWith(dynamicSeedColor: Color(accentInt));
+          _preferences?.setInt('settings.dynamicSeedColor', accentInt);
+          notifyListeners();
+        }
+      }
+    } catch (_) {}
   }
 
   void setSurfaceGreyColor(Color? color) {
@@ -4925,6 +5076,149 @@ class GalleryController extends ChangeNotifier {
       final loader = FontLoader(family)..addFont(Future.value(data));
       await loader.load();
       _loadedFontFamilies.add(family);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void setDisplayFont(String font) {
+    if (font.startsWith('Custom:')) {
+      final name = font.substring('Custom:'.length).trim();
+      final imported = _importedFonts.firstWhere(
+        (entry) => entry['name'] == name,
+        orElse: () => const <String, String>{},
+      );
+      final path = imported['path'] ?? _settings.displayFontPath;
+      if (path == null) return;
+      _settings = _settings.copyWith(displayFont: font, displayFontPath: path);
+      _preferences?.setString('settings.displayFont', font);
+      _preferences?.setString('settings.displayFontPath', path);
+      _typographyRevision++;
+      notifyListeners();
+      unawaited(
+        _ensureCustomFontLoaded(name, path).then((loaded) {
+          if (loaded) {
+            _typographyRevision++;
+            notifyListeners();
+          }
+        }),
+      );
+      return;
+    }
+    _settings = _settings.copyWith(
+      displayFont: font,
+      displayFontPath: null,
+      clearDisplayFont: font == 'System Default',
+    );
+    if (font == 'System Default') {
+      _preferences?.remove('settings.displayFont');
+      _preferences?.remove('settings.displayFontPath');
+    } else {
+      _preferences?.setString('settings.displayFont', font);
+      _preferences?.remove('settings.displayFontPath');
+    }
+    _typographyRevision++;
+    notifyListeners();
+  }
+
+  void setBodyFont(String font) {
+    if (font.startsWith('Custom:')) {
+      final name = font.substring('Custom:'.length).trim();
+      final imported = _importedFonts.firstWhere(
+        (entry) => entry['name'] == name,
+        orElse: () => const <String, String>{},
+      );
+      final path = imported['path'] ?? _settings.bodyFontPath;
+      if (path == null) return;
+      _settings = _settings.copyWith(bodyFont: font, bodyFontPath: path);
+      _preferences?.setString('settings.bodyFont', font);
+      _preferences?.setString('settings.bodyFontPath', path);
+      _typographyRevision++;
+      notifyListeners();
+      unawaited(
+        _ensureCustomFontLoaded(name, path).then((loaded) {
+          if (loaded) {
+            _typographyRevision++;
+            notifyListeners();
+          }
+        }),
+      );
+      return;
+    }
+    _settings = _settings.copyWith(
+      bodyFont: font,
+      bodyFontPath: null,
+      clearBodyFont: font == 'System Default',
+    );
+    if (font == 'System Default') {
+      _preferences?.remove('settings.bodyFont');
+      _preferences?.remove('settings.bodyFontPath');
+    } else {
+      _preferences?.setString('settings.bodyFont', font);
+      _preferences?.remove('settings.bodyFontPath');
+    }
+    _typographyRevision++;
+    notifyListeners();
+  }
+
+  Future<bool> pickAndApplyCustomFontForSlot({required bool isDisplay}) async {
+    try {
+      final result = await _fontChannel.invokeMapMethod<String, dynamic>(
+        'pickFontFile',
+      );
+      final pickedPath = result?['path'] as String?;
+      final name = result?['name'] as String?;
+      if (pickedPath == null || name == null) return false;
+      final normalizedName = name.trim();
+      final bytes = await File(pickedPath).readAsBytes();
+      final supportDir = await getApplicationSupportDirectory();
+      final fontsDir = Directory('${supportDir.path}/fonts');
+      if (!await fontsDir.exists()) {
+        await fontsDir.create(recursive: true);
+      }
+      final persistedPath = '${fontsDir.path}/$normalizedName';
+      if (!await File(persistedPath).exists()) {
+        await File(persistedPath).writeAsBytes(bytes, flush: true);
+      }
+      final label = 'Custom: $normalizedName';
+      final family = SolariumTheme.fontFamilyFor(label);
+      if (family == null) return false;
+      final data = ByteData.sublistView(Uint8List.fromList(bytes));
+      final loader = FontLoader(family)..addFont(Future.value(data));
+      await loader.load();
+      _loadedFontFamilies.add(family);
+
+      final exists = _importedFonts.any(
+        (entry) => (entry['name'] ?? '').toLowerCase() ==
+            normalizedName.toLowerCase(),
+      );
+      if (!exists) {
+        _importedFonts.add({'name': normalizedName, 'path': persistedPath});
+        await _preferences?.setStringList(
+          'settings.importedFonts',
+          _importedFonts
+              .map((entry) => '${entry['name']}\t${entry['path']}')
+              .toList(),
+        );
+      }
+      if (isDisplay) {
+        _settings = _settings.copyWith(
+          displayFont: label,
+          displayFontPath: persistedPath,
+        );
+        await _preferences?.setString('settings.displayFont', label);
+        await _preferences?.setString('settings.displayFontPath', persistedPath);
+      } else {
+        _settings = _settings.copyWith(
+          bodyFont: label,
+          bodyFontPath: persistedPath,
+        );
+        await _preferences?.setString('settings.bodyFont', label);
+        await _preferences?.setString('settings.bodyFontPath', persistedPath);
+      }
+      _typographyRevision++;
+      notifyListeners();
       return true;
     } catch (_) {
       return false;
@@ -5137,23 +5431,15 @@ class GalleryController extends ChangeNotifier {
   }
 
   Future<void> applyAppOrientation() async {
-    final locked = _settings.portraitModeLock;
-    if (locked) {
-      await SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.portraitUp,
-      ]);
-    } else {
-      await SystemChrome.setPreferredOrientations(const [
-        DeviceOrientation.portraitUp,
-        DeviceOrientation.portraitDown,
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-    }
+    // Keep the app strictly locked to portrait unless the user triggers an
+    // explicit opt-in rotate action inside a media player.
+    await SystemChrome.setPreferredOrientations(const [
+      DeviceOrientation.portraitUp,
+    ]);
     try {
       await const MethodChannel('solarium/device_storage').invokeMethod<bool>(
         'setScreenOrientation',
-        {'mode': locked ? 'portrait' : 'user'},
+        {'mode': 'portrait'},
       );
     } on PlatformException {
       // Ignore on unsupported hosts.
@@ -6043,6 +6329,10 @@ class GalleryController extends ChangeNotifier {
           ? null
           : Color(prefs.getInt('settings.accentColor')!),
       appFont: prefs.getString('settings.appFont'),
+      displayFont: prefs.getString('settings.displayFont'),
+      displayFontPath: prefs.getString('settings.displayFontPath'),
+      bodyFont: prefs.getString('settings.bodyFont'),
+      bodyFontPath: prefs.getString('settings.bodyFontPath'),
       customFontName: prefs.getString('settings.customFontName'),
       customFontPath: prefs.getString('settings.customFontPath'),
       slideshowShuffle: prefs.getBool('settings.slideshowShuffle'),
@@ -6057,10 +6347,60 @@ class GalleryController extends ChangeNotifier {
             : SlideshowTransition.fade,
       ),
       slideshowLoop: prefs.getBool('settings.slideshowLoop'),
-      themeOption: AppThemeOption.values.firstWhere(
-        (value) => value.name == prefs.getString('settings.theme'),
-        orElse: () => AppThemeOption.dark,
+      themeOption: () {
+        final saved = prefs.getString('settings.theme');
+        final legacyAmoled = prefs.getBool('settings.amoledPitchBlack') ?? false;
+        final parsed = AppThemeOption.values.firstWhere(
+          (value) => value.name == saved,
+          orElse: () => AppThemeOption.dark,
+        );
+        // Migrate legacy dark + amoledPitchBlack=true seamlessly into AppThemeOption.amoled.
+        if (parsed == AppThemeOption.dark && legacyAmoled) {
+          return AppThemeOption.amoled;
+        }
+        return parsed;
+      }(),
+      contrastOption: AppContrastOption.values.firstWhere(
+        (value) => value.name == prefs.getString('settings.contrastOption'),
+        orElse: () => AppContrastOption.normal,
       ),
+      typographyStyle: AppTypographyStyle.values.firstWhere(
+        (value) => value.name == prefs.getString('settings.typographyStyle'),
+        orElse: () => AppTypographyStyle.expressive,
+      ),
+      paletteSource: AppPaletteSource.values.firstWhere(
+        (value) => value.name == prefs.getString('settings.paletteSource'),
+        orElse: () => (prefs.getBool('settings.materialYouDynamic') ?? false)
+            ? AppPaletteSource.materialYou
+            : (prefs.getInt('settings.customSpectrumColor') != null
+                  ? AppPaletteSource.customHex
+                  : AppPaletteSource.preset),
+      ),
+      colorFidelity: AppColorFidelity.values.firstWhere(
+        (value) => value.name == prefs.getString('settings.colorFidelity'),
+        orElse: () => AppColorFidelity.exact,
+      ),
+      dynamicSeedColor: prefs.getInt('settings.dynamicSeedColor') != null
+          ? Color(prefs.getInt('settings.dynamicSeedColor')!)
+          : null,
+      customSpectrumColor: prefs.getInt('settings.customSpectrumColor') != null
+          ? Color(prefs.getInt('settings.customSpectrumColor')!)
+          : null,
+      savedCustomPalettes:
+          prefs
+              .getStringList('settings.savedCustomPalettes')
+              ?.map((s) => int.tryParse(s))
+              .whereType<int>()
+              .toList() ??
+          const [],
+      amoledPitchBlack: prefs.getBool('settings.amoledPitchBlack') ?? false,
+      materialYouDynamic: prefs.getBool('settings.materialYouDynamic') ?? false,
+      materialYouVariant:
+          prefs.getString('settings.materialYouVariant') ?? 'gray_purple',
+      materialYouCustomSeed:
+          prefs.getInt('settings.materialYouCustomSeed') != null
+          ? Color(prefs.getInt('settings.materialYouCustomSeed')!)
+          : null,
       omnidirectionalSelection:
           prefs.getBool('settings.omnidirectionalSelection') ?? false,
       portraitModeLock: prefs.getBool('settings.portraitModeLock') ?? true,
@@ -6503,6 +6843,32 @@ class GalleryController extends ChangeNotifier {
       final path = entry['path'];
       if (name != null && path != null) {
         await _ensureCustomFontLoaded(name, path);
+      }
+    }
+    if (_settings.displayFontPath != null &&
+        (_settings.displayFont?.startsWith('Custom:') ?? false)) {
+      final dName = _settings.displayFont!.substring('Custom:'.length).trim();
+      final ok = await _ensureCustomFontLoaded(
+        dName,
+        _settings.displayFontPath!,
+      );
+      if (!ok) {
+        _settings = _settings.copyWith(clearDisplayFont: true);
+        await _preferences?.remove('settings.displayFont');
+        await _preferences?.remove('settings.displayFontPath');
+      }
+    }
+    if (_settings.bodyFontPath != null &&
+        (_settings.bodyFont?.startsWith('Custom:') ?? false)) {
+      final bName = _settings.bodyFont!.substring('Custom:'.length).trim();
+      final ok = await _ensureCustomFontLoaded(
+        bName,
+        _settings.bodyFontPath!,
+      );
+      if (!ok) {
+        _settings = _settings.copyWith(clearBodyFont: true);
+        await _preferences?.remove('settings.bodyFont');
+        await _preferences?.remove('settings.bodyFontPath');
       }
     }
     final path = _settings.customFontPath;

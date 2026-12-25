@@ -62,12 +62,8 @@ class _SolariumFloatingNavBarState extends State<SolariumFloatingNavBar> {
                       vertical: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: widget.palette.elevated.withValues(alpha: 0.96),
+                      color: widget.palette.elevated,
                       borderRadius: BorderRadius.circular(32),
-                      border: Border.all(
-                        color: widget.palette.border.withValues(alpha: 0.65),
-                        width: 0.8,
-                      ),
                     ),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
@@ -244,15 +240,8 @@ class _FloatingActionButtonState extends State<_FloatingActionButton> {
         child: Material(
           color: widget.selected
               ? widget.palette.accentPill
-              : widget.palette.elevated.withValues(alpha: 0.96),
-          shape: CircleBorder(
-            side: BorderSide(
-              color: widget.selected
-                  ? widget.palette.accent
-                  : widget.palette.border.withValues(alpha: 0.65),
-              width: 0.8,
-            ),
-          ),
+              : widget.palette.elevated,
+          shape: const CircleBorder(),
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () {

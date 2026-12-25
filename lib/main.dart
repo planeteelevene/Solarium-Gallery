@@ -50,21 +50,40 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
   GalleryController get _controller =>
       widget.controller ?? (_ownedController ??= GalleryController());
 
-  late AppThemeOption _themeOption;
-  late Color _accentColor;
-  Color? _surfaceGreyColor;
-  late bool _amoledPitchBlack;
-  late String _appLanguage;
-  late bool _materialYouDynamic;
-  late String _appFont;
-  String? _customFontName;
-  String? _customFontPath;
+  int _lastThemeSignature = 0;
+
+  int _computeThemeSignature(AppSettings s) => Object.hash(
+    s.themeOption,
+    s.contrastOption,
+    s.typographyStyle,
+    s.paletteSource,
+    s.colorFidelity,
+    s.accentColor.toARGB32(),
+    s.customSpectrumColor?.toARGB32(),
+    s.dynamicSeedColor?.toARGB32(),
+    s.materialYouVariant,
+    s.materialYouCustomSeed?.toARGB32(),
+    s.surfaceGreyColor?.toARGB32(),
+    s.amoledPitchBlack,
+    s.appLanguage,
+    s.materialYouDynamic,
+    s.appFont,
+    s.customFontName,
+    s.customFontPath,
+    Object.hash(
+      s.displayFont,
+      s.displayFontPath,
+      s.bodyFont,
+      s.bodyFontPath,
+      _controller.typographyRevision,
+    ),
+  );
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _syncThemeFields(_controller.settings);
+    _lastThemeSignature = _computeThemeSignature(_controller.settings);
     _controller.addListener(_onControllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _controller.loadStatus == MediaLoadStatus.initial) {
@@ -80,37 +99,17 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
       (oldWidget.controller ?? _ownedController)?.removeListener(
         _onControllerChanged,
       );
-      _syncThemeFields(_controller.settings);
+      _lastThemeSignature = _computeThemeSignature(_controller.settings);
       _controller.addListener(_onControllerChanged);
     }
   }
 
-  void _syncThemeFields(AppSettings s) {
-    _themeOption = s.themeOption;
-    _accentColor = s.accentColor;
-    _surfaceGreyColor = s.surfaceGreyColor;
-    _amoledPitchBlack = s.amoledPitchBlack;
-    _appLanguage = s.appLanguage;
-    _materialYouDynamic = s.materialYouDynamic;
-    _appFont = s.appFont;
-    _customFontName = s.customFontName;
-    _customFontPath = s.customFontPath;
-  }
-
   void _onControllerChanged() {
-    final s = _controller.settings;
-    if (s.themeOption != _themeOption ||
-        s.accentColor.toARGB32() != _accentColor.toARGB32() ||
-        s.surfaceGreyColor?.toARGB32() != _surfaceGreyColor?.toARGB32() ||
-        s.amoledPitchBlack != _amoledPitchBlack ||
-        s.appLanguage != _appLanguage ||
-        s.materialYouDynamic != _materialYouDynamic ||
-        s.appFont != _appFont ||
-        s.customFontName != _customFontName ||
-        s.customFontPath != _customFontPath) {
+    final nextSig = _computeThemeSignature(_controller.settings);
+    if (nextSig != _lastThemeSignature) {
       if (mounted) {
         setState(() {
-          _syncThemeFields(s);
+          _lastThemeSignature = nextSig;
         });
       }
     }
@@ -141,6 +140,7 @@ class _SolariumGalleryAppState extends State<SolariumGalleryApp>
       AppThemeOption.system => ThemeMode.system,
       AppThemeOption.light => ThemeMode.light,
       AppThemeOption.dark => ThemeMode.dark,
+      AppThemeOption.amoled => ThemeMode.dark,
     };
 
     return MaterialApp(

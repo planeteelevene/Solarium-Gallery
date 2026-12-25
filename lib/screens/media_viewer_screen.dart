@@ -798,8 +798,8 @@ class _MediaViewerScreenState extends State<MediaViewerScreen>
                         ),
                         decoration: BoxDecoration(
                           color: active.contains(entry.key)
-                              ? Colors.white.withValues(alpha: 0.3)
-                              : Colors.white.withValues(alpha: 0.1),
+                              ? const Color(0xFF3A3A42)
+                              : const Color(0xFF1C1C20),
                           borderRadius: BorderRadius.circular(18),
                           border: active.contains(entry.key)
                               ? Border.all(color: Colors.white, width: 1.5)
@@ -1920,8 +1920,8 @@ class _ViewerCircleButton extends StatelessWidget {
             enabled: wiggle,
             child: Material(
               color: highlighted
-                  ? Colors.white.withValues(alpha: 0.32)
-                  : Colors.white.withValues(alpha: 0.14),
+                  ? const Color(0xFF3A3A42)
+                  : const Color(0xFF1C1C20),
               shape: const CircleBorder(),
               child: SizedBox(
                 width: 44,

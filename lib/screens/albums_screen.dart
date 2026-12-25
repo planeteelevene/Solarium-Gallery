@@ -9,6 +9,7 @@ import '../models/gallery_models.dart';
 import '../state/gallery_controller.dart';
 import '../theme/solarium_theme.dart';
 import '../widgets/active_video_mini_bar.dart';
+import '../widgets/expressive_slider.dart';
 import '../widgets/floating_nav_bar.dart';
 import '../widgets/media_carousel_strip.dart';
 import '../widgets/micro_interactions.dart';
@@ -250,6 +251,269 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _showAlbumGridColumnsSheet(
+    GalleryController ctrl,
+    SolariumPalette palette,
+  ) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: palette.card,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: ctrl,
+        builder: (sheetCtx, _) {
+          final cols = ctrl.albumGridColumns.clamp(1, 10);
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: palette.textSecondary.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    SolariumStrings.tx('Album Grid Columns'),
+                    style: TextStyle(
+                      fontFamily:
+                          Theme.of(sheetCtx).textTheme.titleLarge?.fontFamily,
+                      color: palette.textPrimary,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: palette.elevated,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: palette.accentPill,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.grid_view_rounded,
+                                color: palette.accentPillText,
+                                size: 18,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                '$cols column${cols == 1 ? '' : 's'} per row',
+                                style: TextStyle(
+                                  color: palette.textPrimary,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            Material(
+                              color: palette.pill,
+                              borderRadius: BorderRadius.circular(99),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: () => _showExactAlbumColsDialog(
+                                  sheetCtx,
+                                  palette,
+                                  cols,
+                                  ctrl.setAlbumGridColumns,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 5,
+                                  ),
+                                  child: Text(
+                                    '$cols',
+                                    style: TextStyle(
+                                      color: palette.textPrimary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          children: [
+                            for (final n in const [1, 2, 3, 4, 5, 6]) ...[
+                              if (n > 1) const SizedBox(width: 6),
+                              Expanded(
+                                child: Material(
+                                  color: cols == n
+                                      ? palette.accentPill
+                                      : palette.pill,
+                                  borderRadius: BorderRadius.circular(12),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      ctrl.setAlbumGridColumns(n);
+                                    },
+                                    child: SizedBox(
+                                      height: 36,
+                                      child: Center(
+                                        child: Text(
+                                          '$n',
+                                          style: TextStyle(
+                                            color: cols == n
+                                                ? palette.accentPillText
+                                                : palette.textSecondary,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        ExpressiveColumnsSlider(
+                          value: cols,
+                          min: 1,
+                          max: 10,
+                          palette: palette,
+                          onChanged: ctrl.setAlbumGridColumns,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showExactAlbumColsDialog(
+    BuildContext context,
+    SolariumPalette palette,
+    int initial,
+    ValueChanged<int> onApply,
+  ) async {
+    final textCtrl = TextEditingController(text: '$initial');
+    String? error;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          backgroundColor: palette.card,
+          title: Text(
+            SolariumStrings.tx('Album Grid Columns'),
+            style: TextStyle(
+              color: palette.textPrimary,
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: palette.pill,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.center,
+                child: TextField(
+                  controller: textCtrl,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  textAlignVertical: TextAlignVertical.center,
+                  style: TextStyle(
+                    color: palette.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: '1–10',
+                    hintStyle: TextStyle(color: palette.textSecondary),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    isDense: true,
+                  ),
+                  onChanged: (_) {
+                    if (error != null) setDialogState(() => error = null);
+                  },
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                error ?? 'Enter a value between 1 and 10',
+                style: TextStyle(
+                  color: error != null ? palette.error : palette.textSecondary,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: Text(
+                SolariumStrings.tr('cancel'),
+                style: TextStyle(color: palette.textSecondary),
+              ),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: palette.accentPill,
+                foregroundColor: palette.accentPillText,
+              ),
+              onPressed: () {
+                final parsed = int.tryParse(textCtrl.text.trim());
+                if (parsed == null || parsed < 1 || parsed > 10) {
+                  setDialogState(() => error = 'Must be between 1 and 10');
+                  return;
+                }
+                HapticFeedback.selectionClick();
+                onApply(parsed);
+                Navigator.pop(dialogCtx);
+              },
+              child: Text(SolariumStrings.tx('Apply')),
+            ),
+          ],
+        ),
+      ),
+    );
+    textCtrl.dispose();
   }
 
   void _openAlbum(AlbumItem album) {
@@ -2471,27 +2735,38 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                           _HeaderActionChip(
                             palette: palette,
                             label: ctrl.sortModeLabel,
+                            borderRadius: const BorderRadius.horizontal(
+                              left: Radius.circular(18),
+                              right: Radius.circular(6),
+                            ),
                             onTap: ctrl.cycleSortMode,
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 3),
                           _HeaderIconChip(
                             palette: palette,
                             icon: ctrl.sortAscending
                                 ? Icons.arrow_upward_rounded
                                 : Icons.arrow_downward_rounded,
+                            borderRadius: BorderRadius.circular(6),
                             onTap: ctrl.toggleSortDirection,
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 3),
                           _HeaderIconChip(
                             palette: palette,
                             icon: Icons.grid_view_rounded,
-                            onTap: ctrl.cycleAlbumGridColumns,
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () =>
+                                _showAlbumGridColumnsSheet(ctrl, palette),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 3),
                           _HeaderIconChip(
                             palette: palette,
                             icon: Icons.add_rounded,
                             isAccent: true,
+                            borderRadius: const BorderRadius.horizontal(
+                              left: Radius.circular(6),
+                              right: Radius.circular(18),
+                            ),
                             onTap: () => _showCreateAlbumDialog(palette),
                           ),
                         ],
@@ -2543,7 +2818,6 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                   decoration: BoxDecoration(
                                     color: palette.pill,
                                     borderRadius: BorderRadius.circular(22),
-                                    border: Border.all(color: palette.border),
                                   ),
                                   child: _NoRevealOnScroll(
                                     child: TextField(
@@ -2552,6 +2826,9 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                       ),
                                       controller: _searchController,
                                       focusNode: _searchFocusNode,
+                                      textAlign: TextAlign.start,
+                                      textAlignVertical:
+                                          TextAlignVertical.center,
                                       textInputAction: TextInputAction.search,
                                       autocorrect: false,
                                       enableSuggestions: false,
@@ -2572,12 +2849,18 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                         ),
                                         hintStyle: TextStyle(
                                           color: palette.textSecondary,
+                                          fontWeight: FontWeight.w500,
                                         ),
                                         prefixIcon: Icon(
                                           Icons.search_rounded,
                                           color: palette.textSecondary,
                                           size: 20,
                                         ),
+                                        prefixIconConstraints:
+                                            const BoxConstraints(
+                                              minWidth: 44,
+                                              minHeight: 44,
+                                            ),
                                         suffixIcon:
                                             ValueListenableBuilder<
                                               TextEditingValue
@@ -2605,11 +2888,19 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                                                     )
                                                   : const SizedBox.shrink(),
                                             ),
-                                        border: InputBorder.none,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                              vertical: 10,
+                                        suffixIconConstraints:
+                                            const BoxConstraints(
+                                              minWidth: 44,
+                                              minHeight: 44,
                                             ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        disabledBorder: InputBorder.none,
+                                        isDense: true,
+                                        contentPadding: const EdgeInsets.only(
+                                          right: 16,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -2801,10 +3092,15 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                       ),
                     ),
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 110),
+                      padding: const EdgeInsets.fromLTRB(0, 0, 0, 110),
                       sliver: SliverGrid(
                         delegate: SliverChildBuilderDelegate((context, index) {
                           final item = searchResults.mediaItems[index];
+                          final searchCols =
+                              ctrl.settings.gridColumns.clamp(1, 32);
+                          final thumbSize = searchCols >= 6
+                              ? 240
+                              : (searchCols >= 4 ? 360 : 540);
                           return GestureDetector(
                             onTap: () => _openMediaViewer(
                               searchResults.mediaItems,
@@ -2813,17 +3109,19 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                             ),
                             child: MediaArtworkTile(
                               item: item,
-                              borderRadius: 10,
+                              borderRadius: 0,
                               showBadges: true,
-                              thumbnailSize: 128,
+                              thumbnailSize: thumbSize,
                             ),
                           );
                         }, childCount: searchResults.mediaItems.length),
                         gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 4,
-                              crossAxisSpacing: 4,
-                              mainAxisSpacing: 4,
+                            SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount:
+                                  ctrl.settings.gridColumns.clamp(1, 32),
+                              crossAxisSpacing: 1.5,
+                              mainAxisSpacing: 1.5,
+                              childAspectRatio: 1.0,
                             ),
                       ),
                     ),
@@ -5432,11 +5730,13 @@ class _HeaderActionChip extends StatelessWidget {
     required this.palette,
     required this.label,
     required this.onTap,
+    this.borderRadius,
   });
 
   final SolariumPalette palette;
   final String label;
   final VoidCallback onTap;
+  final BorderRadius? borderRadius;
 
   @override
   Widget build(BuildContext context) {
@@ -5447,7 +5747,7 @@ class _HeaderActionChip extends StatelessWidget {
         curve: Curves.easeOutBack,
         decoration: BoxDecoration(
           color: palette.pill,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: borderRadius ?? BorderRadius.circular(18),
         ),
         child: Container(
           height: 36,
@@ -5473,12 +5773,14 @@ class _HeaderIconChip extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.isAccent = false,
+    this.borderRadius,
   });
 
   final SolariumPalette palette;
   final IconData icon;
   final VoidCallback onTap;
   final bool isAccent;
+  final BorderRadius? borderRadius;
 
   @override
   Widget build(BuildContext context) {
@@ -5490,7 +5792,8 @@ class _HeaderIconChip extends StatelessWidget {
         curve: Curves.easeOutBack,
         decoration: BoxDecoration(
           color: isAccent ? palette.accentPill : palette.pill,
-          borderRadius: BorderRadius.circular(isAccent ? 28 : 6),
+          borderRadius:
+              borderRadius ?? BorderRadius.circular(isAccent ? 18 : 6),
         ),
         child: SizedBox(
           width: 36,
@@ -5521,26 +5824,34 @@ class _FilterPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final dur = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 280);
     return MicroPress(
       onTap: onTap,
-      pressedScale: 0.93,
+      pressedScale: reduceMotion ? 1.0 : 0.92,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
+        duration: dur,
+        curve: Curves.easeOutBack,
         height: 42,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: selected ? palette.accentPill : palette.pill,
-          borderRadius: BorderRadius.circular(selected ? 28 : 6),
+          borderRadius: BorderRadius.circular(selected ? 28 : 8),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
+        child: AnimatedDefaultTextStyle(
+          duration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          style: DefaultTextStyle.of(context).style.copyWith(
             color: selected ? palette.accentPillText : palette.textPrimary,
             fontSize: selected ? 13.5 : 13,
             fontWeight: FontWeight.w700,
           ),
+          child: Text(label),
         ),
       ),
     );
@@ -5594,8 +5905,8 @@ class _AlbumGridTile extends StatelessWidget {
                 left: 6,
                 child: Container(
                   padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF1A1A1F),
                     shape: BoxShape.circle,
                   ),
                   child: const Icon(
@@ -5615,7 +5926,7 @@ class _AlbumGridTile extends StatelessWidget {
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.6),
+                    color: const Color(0xFF1A1A1F),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Row(
@@ -5652,6 +5963,7 @@ class _AlbumGridTile extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
+                      fontFamily: Theme.of(context).textTheme.titleLarge?.fontFamily,
                       color: Colors.white,
                       fontSize: titleSize,
                       fontWeight: FontWeight.w800,

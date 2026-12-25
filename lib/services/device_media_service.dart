@@ -1273,6 +1273,22 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   }
 
   static final Set<String> _failedAnimatedPaths = <String>{};
+  static final Map<String, ImageProvider> _gifGridProviders =
+      <String, ImageProvider>{};
+  static final Set<String> _activeAnimatedGridKeys = <String>{};
+  static const int _maxConcurrentGridGifs = 12;
+  static const int _maxGridGifBytes = 16 * 1024 * 1024;
+
+  static ImageProvider _gifProviderFor(String path) {
+    final existing = _gifGridProviders[path];
+    if (existing != null) return existing;
+    if (_gifGridProviders.length >= 36) {
+      final oldestKey = _gifGridProviders.keys.first;
+      final oldest = _gifGridProviders.remove(oldestKey);
+      unawaited(oldest?.evict() ?? Future<void>.value());
+    }
+    return _gifGridProviders[path] = FileImage(File(path));
+  }
 
   String? _filePath;
   String? _previewPath;
@@ -1280,11 +1296,46 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   int _staleDim = 240;
   String? _animatedGifPath;
   bool _animatedFailed = false;
+  bool _holdsAnimatedSlot = false;
   bool _fallbackToProvider = false;
   Timer? _debounceTimer;
 
-  int get _dim => widget.size.clamp(96, 420);
+  int get _dim => widget.size.clamp(96, 540);
   String get _cacheKey => '${widget.asset.id}_${_dim}x$_dim';
+
+  void _releaseAnimatedSlot() {
+    if (_holdsAnimatedSlot) {
+      _activeAnimatedGridKeys.remove(widget.asset.id);
+      _holdsAnimatedSlot = false;
+    }
+  }
+
+  bool _tryAcquireAnimatedSlot(String gifPath) {
+    if (_holdsAnimatedSlot) return true;
+    // Allow large cover previews regardless; cap dense grid cells to prevent
+    // starving Skia/Impeller raster threads across 10k-item albums.
+    final isDenseCell = _dim <= 280;
+    if (isDenseCell && _activeAnimatedGridKeys.length >= _maxConcurrentGridGifs) {
+      return false;
+    }
+    if (isDenseCell) {
+      try {
+        final f = File(gifPath);
+        if (f.existsSync() && f.lengthSync() > _maxGridGifBytes) {
+          _failedAnimatedPaths.add(gifPath);
+          debugPrint(
+            '[SolariumGIF] grid fallback (size cap) id=${widget.asset.id} '
+            'dim=${widget.asset.orientatedWidth}x${widget.asset.orientatedHeight} '
+            'bytes=${f.lengthSync()} decoder=static-thumb',
+          );
+          return false;
+        }
+      } catch (_) {}
+    }
+    _activeAnimatedGridKeys.add(widget.asset.id);
+    _holdsAnimatedSlot = true;
+    return true;
+  }
 
   @override
   void initState() {
@@ -1297,11 +1348,12 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   @override
   void didUpdateWidget(covariant DeviceAssetThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final oldDim = oldWidget.size.clamp(96, 420);
+    final oldDim = oldWidget.size.clamp(96, 540);
     if (oldWidget.asset.id != widget.asset.id ||
         oldDim != _dim ||
         oldWidget.animated != widget.animated) {
       _debounceTimer?.cancel();
+      _releaseAnimatedSlot();
       final oldKey = '${oldWidget.asset.id}_${oldDim}x$oldDim';
       _NativeThumbDiskBridge.cancel(oldKey);
       DeviceThumbnailCache.cancel(oldKey);
@@ -1312,6 +1364,7 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
       _filePath = null;
       _previewPath = null;
       _animatedGifPath = null;
+      _animatedFailed = false;
       _fallbackToProvider = false;
       _resolveFast();
     }
@@ -1368,6 +1421,7 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
+    _releaseAnimatedSlot();
     final key = _cacheKey;
     _NativeThumbDiskBridge.cancel(key);
     DeviceThumbnailCache.cancel(key);
@@ -1423,20 +1477,24 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
     if (widget.animated &&
         !_animatedFailed &&
         _animatedGifPath != null &&
-        !_failedAnimatedPaths.contains(_animatedGifPath!)) {
+        !_failedAnimatedPaths.contains(_animatedGifPath!) &&
+        TickerMode.of(context) &&
+        _tryAcquireAnimatedSlot(_animatedGifPath!)) {
       final animPath = _animatedGifPath!;
-      return Image.file(
-        File(animPath),
+      return Image(
+        key: ValueKey('gif_${widget.asset.id}'),
+        image: _gifProviderFor(animPath),
         fit: widget.fit,
         width: double.infinity,
         height: double.infinity,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
+        gaplessPlayback: false,
+        filterQuality: FilterQuality.low,
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
           if (wasSynchronouslyLoaded || frame != null) return child;
           return staticFallback;
         },
         errorBuilder: (_, error, _) {
+          _releaseAnimatedSlot();
           if (_failedAnimatedPaths.add(animPath)) {
             int? byteLen;
             try {
@@ -1444,9 +1502,10 @@ class _DeviceAssetThumbnailState extends State<DeviceAssetThumbnail> {
               if (f.existsSync()) byteLen = f.lengthSync();
             } catch (_) {}
             debugPrint(
-              '[SolariumGIF] grid decode failed id=${widget.asset.id} '
+              '[SolariumGIF] grid fallback (decode error) id=${widget.asset.id} '
+              'dim=${widget.asset.orientatedWidth}x${widget.asset.orientatedHeight} '
               'mime=${widget.asset.mimeType} bytes=$byteLen '
-              'path=$animPath err=$error',
+              'decoder=static-thumb err=$error',
             );
           }
           if (!_animatedFailed) {
@@ -1545,15 +1604,46 @@ class DeviceFullImage extends StatefulWidget {
     unawaited(_NativeThumbDiskBridge.resolveFilePathsBatch(assets));
   }
 
+  static bool isAnimatedAsset(AssetEntity asset, [String? path]) {
+    final mime = (asset.mimeType ?? '').toLowerCase();
+    if (mime.contains('gif') || mime.contains('apng')) return true;
+    final title = (asset.title ?? '').toLowerCase();
+    if (title.endsWith('.gif') || title.endsWith('.apng')) return true;
+    if (path != null) {
+      final lower = path.toLowerCase();
+      if (lower.endsWith('.gif') || lower.endsWith('.apng')) return true;
+    }
+    return false;
+  }
+
   static final Map<String, ImageProvider> _prov = <String, ImageProvider>{};
-  static ImageProvider _providerFor(String path, int w) {
-    final gif = path.toLowerCase().endsWith(".gif");
-    final k = gif ? "g:$path" : "$path@$w";
-    if (_prov.containsKey(k)) return _prov[k]!;
-    if (_prov.length > 160) _prov.remove(_prov.keys.first);
-    return _prov[k] = gif
-        ? FileImage(File(path)) as ImageProvider
-        : ResizeImage(FileImage(File(path)), width: w);
+  static final Map<String, ImageProvider> _gifProv = <String, ImageProvider>{};
+
+  static ImageProvider _providerFor(
+    String path,
+    int w, {
+    bool isAnimated = false,
+  }) {
+    final gif = isAnimated ||
+        path.toLowerCase().endsWith('.gif') ||
+        path.toLowerCase().endsWith('.apng');
+    if (gif) {
+      final k = 'g:$path';
+      final existing = _gifProv[k];
+      if (existing != null) return existing;
+      if (_gifProv.length >= 8) {
+        final oldestKey = _gifProv.keys.first;
+        final oldest = _gifProv.remove(oldestKey);
+        unawaited(oldest?.evict() ?? Future<void>.value());
+      }
+      debugPrint('[SolariumGIF] viewer decoder=FileImage path=$path');
+      return _gifProv[k] = FileImage(File(path));
+    }
+    final k = '$path@$w';
+    final existing = _prov[k];
+    if (existing != null) return existing;
+    if (_prov.length > 64) _prov.remove(_prov.keys.first);
+    return _prov[k] = ResizeImage(FileImage(File(path)), width: w);
   }
 
   static Future<void> prepareForOpen(
@@ -1562,13 +1652,22 @@ class DeviceFullImage extends StatefulWidget {
     int cacheWidth = 1440,
   }) async {
     try {
-      final p = await _NativeThumbDiskBridge.resolveFilePath(a)
-          .timeout(const Duration(milliseconds: 90), onTimeout: () => null);
-      if (p != null && ctx.mounted)
+      // Never double-precache animated GIFs/APNGs; let DeviceFullImage own
+      // the single decoder instance cleanly to avoid frame tearing/stuttering.
+      if (isAnimatedAsset(a)) {
+        unawaited(_NativeThumbDiskBridge.resolveFilePath(a));
+        return;
+      }
+      final p = await _NativeThumbDiskBridge.resolveFilePath(
+        a,
+      ).timeout(const Duration(milliseconds: 90), onTimeout: () => null);
+      if (p != null && ctx.mounted) {
+        if (isAnimatedAsset(a, p)) return;
         await precacheImage(
           _providerFor(p, cacheWidth),
           ctx,
         ).timeout(const Duration(milliseconds: 120), onTimeout: () {});
+      }
     } catch (_) {}
   }
 
@@ -1612,6 +1711,7 @@ class _DeviceFullImageState extends State<DeviceFullImage> {
   Uint8List? _bytes;
   String? _instantDiskThumbPath;
   int _loadGeneration = 0;
+  bool _fullFrameReady = false;
 
   @override
   void initState() {
@@ -1629,6 +1729,7 @@ class _DeviceFullImageState extends State<DeviceFullImage> {
       widget.asset.id,
     );
     _bytes = null;
+    _fullFrameReady = false;
   }
 
   void _onScrubStateChanged() {
@@ -1716,6 +1817,10 @@ class _DeviceFullImageState extends State<DeviceFullImage> {
 
   @override
   Widget build(BuildContext context) {
+    final isAnimated = DeviceFullImage.isAnimatedAsset(
+      widget.asset,
+      _directFilePath,
+    );
     final thumbLayer = _instantDiskThumbPath != null
         ? Image.file(
             File(_instantDiskThumbPath!),
@@ -1724,31 +1829,51 @@ class _DeviceFullImageState extends State<DeviceFullImage> {
             width: double.infinity,
             height: double.infinity,
             gaplessPlayback: true,
-            filterQuality: FilterQuality.medium,
+            filterQuality: FilterQuality.low,
           )
         : const ColoredBox(color: Colors.black);
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        thumbLayer,
+        if (!(_fullFrameReady && isAnimated)) thumbLayer,
         if (_directFilePath != null)
           Image(
             key: ValueKey('full_${widget.asset.id}'),
             image: DeviceFullImage._providerFor(
               _directFilePath!,
               widget.cacheWidth,
+              isAnimated: isAnimated,
             ),
             fit: widget.fit,
             width: double.infinity,
             height: double.infinity,
-            gaplessPlayback: true,
-            filterQuality: FilterQuality.medium,
+            gaplessPlayback: !isAnimated,
+            filterQuality: isAnimated
+                ? FilterQuality.low
+                : FilterQuality.medium,
             frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
               if (wasSynchronouslyLoaded || frame != null) {
+                if (!_fullFrameReady && isAnimated) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_fullFrameReady) {
+                      setState(() => _fullFrameReady = true);
+                    }
+                  });
+                }
                 return child;
               }
               return const SizedBox.shrink();
+            },
+            errorBuilder: (context, error, stackTrace) {
+              if (isAnimated) {
+                debugPrint(
+                  '[SolariumGIF] viewer fallback=static-thumb id=${widget.asset.id} '
+                  'dim=${widget.asset.orientatedWidth}x${widget.asset.orientatedHeight} '
+                  'err=$error',
+                );
+              }
+              return thumbLayer;
             },
           )
         else if (_bytes != null)

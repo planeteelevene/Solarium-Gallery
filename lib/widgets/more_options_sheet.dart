@@ -102,6 +102,7 @@ Future<void> showStorageInsightsDialog({
       title: Text(
         SolariumStrings.tx('Storage Insights'),
         style: TextStyle(
+          fontFamily: Theme.of(context).textTheme.titleLarge?.fontFamily,
           color: palette.textPrimary,
           fontWeight: FontWeight.w800,
         ),
@@ -426,7 +427,7 @@ Future<void> showBackupRestoreSheet({
 
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: palette.menuSurface,
+    backgroundColor: palette.background,
     clipBehavior: Clip.antiAlias,
     isScrollControlled: true,
     shape: _kOptionsSheetShape,
@@ -434,8 +435,12 @@ Future<void> showBackupRestoreSheet({
       listenable: controller,
       builder: (sheetCtx, _) {
         final settings = controller.settings;
+        final livePalette = SolariumPalette.fromSettings(
+          settings,
+          MediaQuery.platformBrightnessOf(sheetCtx),
+        );
         return _OptionsSheetContent(
-          palette: palette,
+          palette: livePalette,
           title: SolariumStrings.tx('Backup & Restore'),
           children: [
             _MoreOptionRow(
@@ -563,7 +568,7 @@ Future<void> showMoreOptionsSheet({
 }) async {
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: palette.menuSurface,
+    backgroundColor: palette.background,
     clipBehavior: Clip.antiAlias,
     isScrollControlled: true,
     shape: _kOptionsSheetShape,
@@ -571,8 +576,12 @@ Future<void> showMoreOptionsSheet({
       return ListenableBuilder(
         listenable: controller,
         builder: (menuContext, _) {
+          final livePalette = SolariumPalette.fromSettings(
+            controller.settings,
+            MediaQuery.platformBrightnessOf(menuContext),
+          );
           return _OptionsSheetContent(
-            palette: palette,
+            palette: livePalette,
             title: SolariumStrings.tx('More options'),
             children: [
               _MoreOptionRow(
@@ -644,14 +653,34 @@ class _OptionsSheetContent extends StatelessWidget {
     required this.palette,
     required this.title,
     required this.children,
+    this.wrapRows = true,
   });
 
   final SolariumPalette palette;
   final String title;
   final List<Widget> children;
+  final bool wrapRows;
+
+  static BorderRadius _segmentedRadius(int index, int count) {
+    if (count == 1) return BorderRadius.circular(24);
+    if (index == 0) {
+      return const BorderRadius.vertical(
+        top: Radius.circular(24),
+        bottom: Radius.circular(6),
+      );
+    }
+    if (index == count - 1) {
+      return const BorderRadius.vertical(
+        top: Radius.circular(6),
+        bottom: Radius.circular(24),
+      );
+    }
+    return BorderRadius.circular(6);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final rows = children.where((w) => w is! _RowDivider).toList();
     return SafeArea(
       top: false,
       child: Padding(
@@ -671,27 +700,30 @@ class _OptionsSheetContent extends StatelessWidget {
             Text(
               title,
               style: TextStyle(
+                fontFamily: Theme.of(context).textTheme.titleLarge?.fontFamily,
                 color: palette.textPrimary,
                 fontSize: 17.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
             const SizedBox(height: 16),
-            Material(
-              color: palette.elevated,
-              clipBehavior: Clip.antiAlias,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
-                side: BorderSide(
-                  color: palette.divider.withValues(alpha: 0.8),
-                  width: 0.6,
-                ),
-              ),
-              child: Column(
+            if (wrapRows)
+              Column(
                 mainAxisSize: MainAxisSize.min,
-                children: children,
-              ),
-            ),
+                children: [
+                  for (var i = 0; i < rows.length; i++) ...[
+                    if (i > 0) const SizedBox(height: 3),
+                    Material(
+                      color: palette.card,
+                      borderRadius: _segmentedRadius(i, rows.length),
+                      clipBehavior: Clip.antiAlias,
+                      child: rows[i],
+                    ),
+                  ],
+                ],
+              )
+            else
+              Column(mainAxisSize: MainAxisSize.min, children: children),
           ],
         ),
       ),
@@ -727,8 +759,16 @@ class _MoreOptionRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
           child: Row(
             children: [
-              Icon(icon, color: palette.textSecondary, size: 20),
-              const SizedBox(width: 16),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: palette.accentPill,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: palette.accentPillText, size: 18),
+              ),
+              const SizedBox(width: 14),
               Expanded(
                 child: Text(
                   SolariumStrings.tx(title),
@@ -763,9 +803,10 @@ class _RowDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      child: Divider(height: 1, thickness: 0.7, color: palette.divider),
+    return SizedBox(
+      height: 2,
+      width: double.infinity,
+      child: ColoredBox(color: palette.background),
     );
   }
 }
@@ -777,13 +818,17 @@ Future<void> showCustomiseNavBarSheet({
 }) async {
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: palette.menuSurface,
+    backgroundColor: palette.background,
     clipBehavior: Clip.antiAlias,
     isScrollControlled: true,
     shape: _kOptionsSheetShape,
     builder: (context) => ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final livePalette = SolariumPalette.fromSettings(
+          controller.settings,
+          MediaQuery.platformBrightnessOf(context),
+        );
         final visible = controller.settings.visibleNavTabs;
         final options = controller.navBarOrder;
 
@@ -815,18 +860,19 @@ Future<void> showCustomiseNavBarSheet({
         };
 
         return _OptionsSheetContent(
-          palette: palette,
+          palette: livePalette,
           title: SolariumStrings.tx('Customise Navigation Bar'),
+          wrapRows: false,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
                   'Drag destinations to reorder the bottom navigation bar',
                   style: TextStyle(
                     color: palette.textSecondary,
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -838,6 +884,10 @@ Future<void> showCustomiseNavBarSheet({
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 buildDefaultDragHandles: false,
+                proxyDecorator: (child, index, animation) => Material(
+                  color: Colors.transparent,
+                  child: child,
+                ),
                 itemCount: options.length,
                 onReorder: (oldIndex, newIndex) {
                   HapticFeedback.mediumImpact();
@@ -851,56 +901,79 @@ Future<void> showCustomiseNavBarSheet({
                 itemBuilder: (context, index) {
                   final tab = options[index];
                   final isOn = visible.contains(tab);
-                  return ListTile(
+                  final radius = _OptionsSheetContent._segmentedRadius(
+                    index,
+                    options.length,
+                  );
+                  return Container(
                     key: ValueKey(tab),
-                    leading: SizedBox(
-                      width: 32,
-                      height: 32,
-                      child: Center(
-                        child: AnimatedNavIcon(
-                          kind: motionKind(tab),
-                          icon: icon(tab),
-                          color: palette.accentSoftText,
-                          size: 21,
-                          isActive: true,
+                    margin: EdgeInsets.only(
+                      bottom: index == options.length - 1 ? 0 : 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.card,
+                      borderRadius: radius,
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 2,
+                      ),
+                      leading: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: palette.accentPill,
+                          shape: BoxShape.circle,
                         ),
-                      ),
-                    ),
-                    title: Text(
-                      label(tab),
-                      style: TextStyle(
-                        color: palette.textPrimary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (tab != MainNavTab.albums)
-                          Transform.scale(
-                            scale: 0.82,
-                            child: Switch(
-                              value: isOn,
-                              onChanged: (_) =>
-                                  controller.toggleNavTabVisibility(tab),
-                              activeThumbColor: Colors.white,
-                              activeTrackColor: palette.switchActiveTrack,
-                              inactiveThumbColor: palette.textSecondary,
-                              inactiveTrackColor: palette.card,
-                            ),
-                          ),
-                        const SizedBox(width: 4),
-                        ReorderableDragStartListener(
-                          index: index,
-                          child: Padding(
-                            padding: const EdgeInsets.all(6),
-                            child: Icon(
-                              Icons.drag_handle_rounded,
-                              color: palette.textSecondary,
-                            ),
+                        child: Center(
+                          child: AnimatedNavIcon(
+                            kind: motionKind(tab),
+                            icon: icon(tab),
+                            color: palette.accentPillText,
+                            size: 18,
+                            isActive: true,
                           ),
                         ),
-                      ],
+                      ),
+                      title: Text(
+                        label(tab),
+                        style: TextStyle(
+                          color: palette.textPrimary,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (tab != MainNavTab.albums)
+                            Transform.scale(
+                              scale: 0.82,
+                              child: Switch(
+                                value: isOn,
+                                onChanged: (_) =>
+                                    controller.toggleNavTabVisibility(tab),
+                                activeThumbColor: Colors.white,
+                                activeTrackColor: palette.switchActiveTrack,
+                                inactiveThumbColor: palette.textSecondary,
+                                inactiveTrackColor: palette.elevated,
+                              ),
+                            ),
+                          const SizedBox(width: 4),
+                          ReorderableDragStartListener(
+                            index: index,
+                            child: Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Icon(
+                                Icons.drag_handle_rounded,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -935,6 +1008,7 @@ Future<void> showIgnoredAlbumsSheet({
                 Text(
                   'Ignored & Hidden Albums',
                   style: TextStyle(
+                    fontFamily: Theme.of(context).textTheme.titleLarge?.fontFamily,
                     color: palette.textPrimary,
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
@@ -1047,6 +1121,7 @@ Future<AlbumItem?> showTargetAlbumPickerSheet({
                           child: Text(
                             title,
                             style: TextStyle(
+                              fontFamily: Theme.of(context).textTheme.titleLarge?.fontFamily,
                               color: palette.textPrimary,
                               fontSize: 18,
                               fontWeight: FontWeight.w800,
@@ -1345,10 +1420,6 @@ Future<void> showFolderContextMenu({
               width: 286,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(22),
-                border: Border.all(
-                  color: palette.border.withValues(alpha: 0.7),
-                  width: 0.8,
-                ),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(22),
@@ -1489,19 +1560,33 @@ class _FolderSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      type: MaterialType.transparency,
-      clipBehavior: Clip.hardEdge,
-      child: InkWell(
-        onTap: () => onChanged(!value),
-        hoverColor: Colors.transparent,
-        focusColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          child: Row(
-            children: [
-              Icon(icon, color: palette.textSecondary, size: 20),
-              const SizedBox(width: 12),
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      color: value ? palette.elevated : Colors.transparent,
+      child: Material(
+        type: MaterialType.transparency,
+        clipBehavior: Clip.hardEdge,
+        child: InkWell(
+          onTap: () => onChanged(!value),
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: palette.accentPill,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, color: palette.accentPillText, size: 18),
+                ),
+                const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1547,6 +1632,7 @@ class _FolderSwitchRow extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1574,10 +1660,18 @@ class _FolderActionRow extends StatelessWidget {
         hoverColor: Colors.transparent,
         focusColor: Colors.transparent,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           child: Row(
             children: [
-              Icon(icon, color: palette.textSecondary, size: 20),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: palette.accentPill,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: palette.accentPillText, size: 18),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
@@ -1627,8 +1721,8 @@ Future<void> showMediaViewerOverflowMenu({
       return ListenableBuilder(
         listenable: controller,
         builder: (menuContext, _) {
-          final cardBg = palette.menuSurface;
-          final innerBg = palette.elevated;
+          final cardBg = palette.background;
+          final innerBg = palette.card;
           final subtitleParts = <String>[
             if (item.dateLabel.isNotEmpty) item.dateLabel,
             if (item.sizeLabel.isNotEmpty) item.sizeLabel,
@@ -1648,10 +1742,6 @@ Future<void> showMediaViewerOverflowMenu({
                     padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(26),
-                      border: Border.all(
-                        color: palette.border.withValues(alpha: 0.65),
-                        width: 0.8,
-                      ),
                     ),
                     child: SingleChildScrollView(
                       child: Column(
@@ -1837,14 +1927,22 @@ Future<void> showMediaViewerOverflowMenu({
                                     child: Padding(
                                       padding: const EdgeInsets.symmetric(
                                         horizontal: 14,
-                                        vertical: 9,
+                                        vertical: 7,
                                       ),
                                       child: Row(
                                         children: [
-                                          Icon(
-                                            Icons.view_carousel_outlined,
-                                            color: palette.accentSoftText,
-                                            size: 20,
+                                          Container(
+                                            width: 34,
+                                            height: 34,
+                                            decoration: BoxDecoration(
+                                              color: palette.accentPill,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              Icons.view_carousel_outlined,
+                                              color: palette.accentPillText,
+                                              size: 18,
+                                            ),
                                           ),
                                           const SizedBox(width: 14),
                                           Expanded(
@@ -1870,8 +1968,7 @@ Future<void> showMediaViewerOverflowMenu({
                                                   palette.switchActiveTrack,
                                               inactiveThumbColor:
                                                   palette.textSecondary,
-                                              inactiveTrackColor:
-                                                  palette.elevated,
+                                              inactiveTrackColor: palette.pill,
                                             ),
                                           ),
                                         ],
@@ -1967,10 +2064,18 @@ class _MediaMenuRow extends StatelessWidget {
         hoverColor: Colors.transparent,
         focusColor: Colors.transparent,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
           child: Row(
             children: [
-              Icon(icon, color: palette.accentSoftText, size: 20),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: palette.accentPill,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: palette.accentPillText, size: 18),
+              ),
               const SizedBox(width: 14),
               Expanded(
                 child: Text(
